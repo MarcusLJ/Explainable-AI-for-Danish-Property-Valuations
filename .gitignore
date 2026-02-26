@@ -1,0 +1,3 @@
+# Raw data files — download via: python scripts/download_raw_data.py
+data/raw_data/*.csv
+data/raw_data/.last_downloaded
