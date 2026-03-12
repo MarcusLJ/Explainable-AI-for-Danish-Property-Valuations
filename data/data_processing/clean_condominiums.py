@@ -5,7 +5,7 @@ Cleans condominiums_features.csv into an ML-ready dataset and saves it as a CSV
 so the cleaning step does not have to run on every model training iteration.
 
 Usage:
-  scripts/clean_condominiums.py
+  data/data_processing/clean_condominiums.py
 
 Input:  data/raw_data/condominiums_features.csv
 Output: data/processed_data/condominiums_clean.csv
