@@ -87,14 +87,33 @@ CATEGORICAL_COLS = [
     "heating_supplementary",
     "building_usage",
     "plan_usage_general",
+    "plan_usage",
 ]
 
-# POI distance columns — cap at 1000 m
-POI_COLS = [
+# POI distance columns — grouped by type with different caps
+TRANSPORT_POI_COLS = [
     "dist_bus_m",
     "dist_metro_m",
     "dist_motorway_entrance_m",
     "dist_train_m",
+]
+
+NATURE_POI_COLS = [
+    "dist_coastline_m",
+    "dist_forest_m",
+    "dist_lake_m",
+    "dist_waterway_m",
+]
+
+NUISANCE_POI_COLS = [
+    "dist_high_voltage_line_m",
+    "dist_railway_track_m",
+    "dist_wind_turbine_m",
+]
+
+TRAFFIC_POI_COLS = [
+    "dist_traffic_count_m",
+    "dist_traffic_noise_m",
 ]
 
 # Energy label ordinal mapping (best → worst, "no label" last)
@@ -156,9 +175,13 @@ def load_and_preprocess(path: str):
     # Log-transform the area square meter price
     df["log_area_sqm_price"] = np.log(df["area_square_meter_price_2022"])
 
-    # Cap POI distances at 1000 m
-    for col in POI_COLS:
+    # Cap POI distances with type-specific thresholds
+    for col in TRANSPORT_POI_COLS + TRAFFIC_POI_COLS:
         df[col] = df[col].clip(upper=1000)
+    for col in NATURE_POI_COLS:
+        df[col] = df[col].clip(upper=10_000)
+    for col in NUISANCE_POI_COLS:
+        df[col] = df[col].clip(upper=5000)
 
     return df, y
 
