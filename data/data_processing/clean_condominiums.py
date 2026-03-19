@@ -5,7 +5,7 @@ Cleans condominiums_features.csv into an ML-ready dataset and saves it as a CSV
 so the cleaning step does not have to run on every model training iteration.
 
 Usage:
-  scripts/clean_condominiums.py
+  data/data_processing/clean_condominiums.py
 
 Input:  data/raw_data/condominiums_features.csv
 Output: data/processed_data/condominiums_clean.csv
@@ -23,10 +23,23 @@ OUT_PATH = "data/processed_data/condominiums_clean.csv"
 # POI distance columns to join in
 POI_COLS = [
     "bfe_number",
+    # Transport
     "dist_train_m",
     "dist_motorway_entrance_m",
     "dist_metro_m",
     "dist_bus_m",
+    # Nature distances
+    "dist_coastline_m",
+    "dist_forest_m",
+    "dist_lake_m",
+    "dist_waterway_m",
+    # Nuisance distances
+    "dist_high_voltage_line_m",
+    "dist_railway_track_m",
+    "dist_wind_turbine_m",
+    # Traffic
+    "dist_traffic_count_m",
+    "dist_traffic_noise_m",
 ]
 
 # ---------------------------------------------------------------------------
@@ -53,23 +66,17 @@ COLS_TO_DROP = [
     "valuation_legal_category",
     "plan_zone",
     "plan_zone_status",
-    "plan_usage",
     "plan_type",
     "plan_status",
-    "plan_max_building_height",
     "plan_max_environment_class",
     "plan_min_environment_class",
+    # ESG category columns (redundant with scores, which are retained)
     "esg_cloudburst_category",
-    "esg_cloudburst_score",
     "esg_coastal_erosion_category",
     "esg_coastal_erosion_score",
     "esg_groundwater_category",
-    "esg_groundwater_score",
     "esg_searise_category",
-    "esg_searise_score",
     "esg_waterways_category",
-    "esg_waterways_score",
-    "condominium_distribution_figure",
     # Near or all-zero columns confirmed by post-cleaning analysis
     "land_area",
     "beach_protection_area",
@@ -223,6 +230,29 @@ def _encode_floor(val) -> int:
 
 
 df["unit_floor"] = df["unit_floor"].apply(_encode_floor).astype(int)
+
+# condominium_distribution_figure: ownership share (0–1), fill rare nulls with median
+df["condominium_distribution_figure"] = df["condominium_distribution_figure"].fillna(
+    df["condominium_distribution_figure"].median()
+)
+
+# ESG flood risk scores: fill rare nulls with 0 (= no risk)
+for col in [
+    "esg_cloudburst_score",
+    "esg_groundwater_score",
+    "esg_searise_score",
+    "esg_waterways_score",
+]:
+    df[col] = df[col].fillna(0.0)
+
+# plan_max_building_height: fill nulls with -1 (= no data, distinct from 0)
+df["plan_max_building_height"] = df["plan_max_building_height"].fillna(-1).astype(int)
+
+# plan_usage: zoning use type code, fill rare nulls with 0 (= unknown)
+df["plan_usage"] = df["plan_usage"].fillna(0).astype(int)
+
+# rebuilding_year: year of most recent renovation/extension, 0 = no rebuilding
+df["rebuilding_year"] = df["rebuilding_year"].fillna(0).astype(int)
 
 print("  Done.")
 
