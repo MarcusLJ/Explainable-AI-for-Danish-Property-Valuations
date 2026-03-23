@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Property Valuation Explainer</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f5f7fa;
+      color: #1a1a2e;
+      padding: 2rem;
+    }
+    .container { max-width: 1000px; margin: 0 auto; }
+    h1 {
+      font-size: 1.6rem;
+      margin-bottom: 0.3rem;
+    }
+    .subtitle {
+      color: #666;
+      margin-bottom: 1.5rem;
+      font-size: 0.95rem;
+    }
+
+    /* Search */
+    .search-bar {
+      display: flex;
+      gap: 0.75rem;
+      margin-bottom: 1.5rem;
+    }
+    .search-bar input {
+      flex: 1;
+      padding: 0.7rem 1rem;
+      font-size: 1rem;
+      border: 2px solid #ddd;
+      border-radius: 8px;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+    .search-bar input:focus { border-color: #4361ee; }
+    .search-bar button {
+      padding: 0.7rem 1.5rem;
+      font-size: 1rem;
+      background: #4361ee;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .search-bar button:hover { background: #3a56d4; }
+    .search-bar button:disabled { background: #aaa; cursor: not-allowed; }
+
+    /* Cards */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .card {
+      background: #fff;
+      border-radius: 10px;
+      padding: 1.2rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    }
+    .card .label {
+      font-size: 0.8rem;
+      color: #888;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      margin-bottom: 0.3rem;
+    }
+    .card .value {
+      font-size: 1.4rem;
+      font-weight: 700;
+    }
+    .card .value.positive { color: #2d9c4a; }
+    .card .value.negative { color: #d64545; }
+
+    /* Chart area */
+    .chart-section {
+      background: #fff;
+      border-radius: 10px;
+      padding: 1.5rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+      margin-bottom: 1.5rem;
+    }
+    .chart-section h2 {
+      font-size: 1.1rem;
+      margin-bottom: 1rem;
+    }
+    .chart-wrapper {
+      position: relative;
+      width: 100%;
+    }
+
+    /* Error / empty state */
+    .message {
+      text-align: center;
+      padding: 3rem;
+      color: #888;
+      font-size: 1.1rem;
+    }
+    .error { color: #d64545; }
+
+    /* Loading */
+    .loading { opacity: 0.5; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Property Valuation Explainer</h1>
+    <p class="subtitle">
+      Reconstructed hybrid model (comparable sales + hedonic regression) for Danish condominiums
+    </p>
+
+    <div class="search-bar">
+      <input type="text" id="bfe-input" placeholder="Enter BFE number (e.g. 271040)" />
+      <button id="search-btn" onclick="lookup()">Explain</button>
+    </div>
+
+    <div id="results" style="display:none;">
+      <div class="summary-grid" id="summary-grid"></div>
+
+      <div class="chart-section">
+        <h2>Feature Contributions to Square Meter Price (DKK/m&sup2;)</h2>
+        <div class="chart-wrapper">
+          <canvas id="contrib-chart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div id="placeholder" class="message">
+      Enter a BFE number to see the valuation explanation.
+    </div>
+  </div>
+
+  <script>
+    let chart = null;
+
+    document.getElementById('bfe-input').addEventListener('keydown', e => {
+      if (e.key === 'Enter') lookup();
+    });
+
+    async function lookup() {
+      const bfe = document.getElementById('bfe-input').value.trim();
+      if (!bfe) return;
+
+      const btn = document.getElementById('search-btn');
+      btn.disabled = true;
+      btn.textContent = 'Loading...';
+      document.getElementById('placeholder').style.display = 'none';
+      document.getElementById('results').style.display = 'none';
+
+      try {
+        const res = await fetch(`/api/explain/${bfe}`);
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        render(data);
+      } catch (err) {
+        document.getElementById('placeholder').innerHTML =
+          `<span class="error">${err.message}</span>`;
+        document.getElementById('placeholder').style.display = 'block';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Explain';
+      }
+    }
+
+    function formatDKK(n) {
+      return new Intl.NumberFormat('da-DK', { style: 'currency', currency: 'DKK', maximumFractionDigits: 0 }).format(n);
+    }
+
+    function render(data) {
+      // Summary cards
+      const diffClass = data.difference_pct >= 0 ? 'positive' : 'negative';
+      const diffSign = data.difference_pct >= 0 ? '+' : '';
+
+      document.getElementById('summary-grid').innerHTML = `
+        <div class="card">
+          <div class="label">Official Valuation 2022</div>
+          <div class="value">${formatDKK(data.official_valuation_2022)}</div>
+        </div>
+        <div class="card">
+          <div class="label">Reconstructed Valuation</div>
+          <div class="value">${formatDKK(data.reconstructed_valuation)}</div>
+        </div>
+        <div class="card">
+          <div class="label">Difference</div>
+          <div class="value ${diffClass}">${diffSign}${data.difference_pct.toFixed(2)}%</div>
+        </div>
+        <div class="card">
+          <div class="label">Residential Area</div>
+          <div class="value">${data.unit_area_residential} m&sup2;</div>
+        </div>
+        <div class="card">
+          <div class="label">Neighbour Base Price</div>
+          <div class="value">${formatDKK(data.neighbor_base_price_sqm)}/m&sup2;</div>
+        </div>
+        <div class="card">
+          <div class="label">Predicted Price</div>
+          <div class="value">${formatDKK(data.reconstructed_sqm_price)}/m&sup2;</div>
+        </div>
+      `;
+
+      // Filter out very small contributions for readability
+      const contribs = data.contributions.filter(c => Math.abs(c.contribution_dkk) >= 1);
+
+      // Take top 25 for chart clarity
+      const top = contribs.slice(0, 25);
+      top.reverse(); // horizontal bar chart reads bottom-to-top
+
+      const labels = top.map(c => {
+        const val = c.value ? ` (${c.value})` : '';
+        return `${c.feature}${val}`;
+      });
+      const values = top.map(c => c.contribution_dkk);
+      const colors = values.map(v => v >= 0 ? 'rgba(45,156,74,0.8)' : 'rgba(214,69,69,0.8)');
+
+      // Destroy previous chart
+      if (chart) chart.destroy();
+
+      const canvas = document.getElementById('contrib-chart');
+      // Dynamic height based on number of bars
+      canvas.parentElement.style.height = `${Math.max(400, top.length * 28)}px`;
+      canvas.style.height = '100%';
+
+      chart = new Chart(canvas, {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [{
+            data: values,
+            backgroundColor: colors,
+            borderRadius: 3,
+            barThickness: 18,
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => {
+                  const v = ctx.raw;
+                  const sign = v >= 0 ? '+' : '';
+                  return `${sign}${v.toFixed(0)} DKK/m\u00b2`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              title: { display: true, text: 'DKK/m\u00b2' },
+              grid: { color: '#eee' },
+            },
+            y: {
+              ticks: { font: { size: 11 } },
+              grid: { display: false },
+            }
+          }
+        }
+      });
+
+      document.getElementById('results').style.display = 'block';
+    }
+  </script>
+</body>
+</html>
