@@ -3,7 +3,8 @@
 import numpy as np
 import joblib
 
-from .schemas import ExplanationResponse, FeatureContribution
+from models.hybrid_model import rerank_neighbors, QUERY_K, K_NEIGHBORS
+from .schemas import ExplanationResponse, FeatureContribution, Neighbor
 
 # ---------------------------------------------------------------------------
 # Human-readable display names for features
@@ -70,6 +71,94 @@ FEATURE_DISPLAY_NAMES = {
     "energy_label": "Energy Label",
 }
 
+# ---------------------------------------------------------------------------
+# Feature groups: derived features that should be summed into one entry
+# ---------------------------------------------------------------------------
+FEATURE_GROUPS = {
+    "unit_area_residential": "Residential Area",
+    "m2_area_sq": "Residential Area",
+    "m2_area_log": "Residential Area",
+    "age": "Construction Year",
+    "age_sq": "Construction Year",
+    "construction_year": "Construction Year",
+    "centroid_lat": "Location",
+    "centroid_lon": "Location",
+    "lat_lon": "Location",
+}
+
+# For each group, which feature provides the display value
+FEATURE_GROUP_VALUE_SOURCE = {
+    "Residential Area": "unit_area_residential",
+    "Construction Year": "construction_year",
+    "Location": None,  # special: show "lat, lon"
+}
+
+# ---------------------------------------------------------------------------
+# Display names for raw property data columns
+# ---------------------------------------------------------------------------
+RAW_DISPLAY_NAMES = {
+    "bfe_number": "BFE Number",
+    "address": "Address",
+    "municipality_code": "Municipality Code",
+    "zip_code": "Zip Code",
+    "zip_name": "City",
+    "centroid_lat": "Latitude",
+    "centroid_lon": "Longitude",
+    "construction_year": "Construction Year",
+    "energy_label": "Energy Label",
+    "cadastre_registered_area": "Cadastre Area (m\u00b2)",
+    "rebuilding_year": "Rebuilding Year",
+    "material_exterior_wall": "Exterior Wall Material",
+    "material_roofing": "Roofing Material",
+    "number_floors": "Number of Floors",
+    "heating_installation": "Heating Installation",
+    "heating_supplementary": "Supplementary Heating",
+    "number_units_in_building": "Units in Building",
+    "has_elevator": "Has Elevator",
+    "slks_preserved": "Heritage Preserved",
+    "slks_conservation_value": "Heritage Conservation Value",
+    "slks_preservation_status": "Heritage Preservation Status",
+    "unit_area_residential": "Residential Area (m\u00b2)",
+    "number_rooms": "Number of Rooms",
+    "facilities_kitchen": "Kitchen Facilities",
+    "number_bathrooms": "Number of Bathrooms",
+    "number_flushing_toilets": "Number of Toilets",
+    "balcony_area": "Balcony Area (m\u00b2)",
+    "area_common_access_share": "Common Access Share (m\u00b2)",
+    "unit_floor": "Floor",
+    "plan_usage_general": "Plan Usage Category",
+    "plan_max_floors": "Max Allowed Floors",
+    "plan_max_constructed_percentage_area": "Max Built Percentage (%)",
+    "property_value_preliminary_2022": "Official Valuation 2022 (DKK)",
+    "land_value_preliminary_2022": "Land Value 2022 (DKK)",
+    "property_value_preliminary_2024": "Official Valuation 2024 (DKK)",
+    "land_value_preliminary_2024": "Land Value 2024 (DKK)",
+    # Distance / POI
+    "dist_bus_m": "Distance to Bus Stop (m)",
+    "dist_metro_m": "Distance to Metro (m)",
+    "dist_motorway_entrance_m": "Distance to Motorway (m)",
+    "dist_train_m": "Distance to Train Station (m)",
+    "dist_coastline_m": "Distance to Coastline (m)",
+    "dist_forest_m": "Distance to Forest (m)",
+    "dist_lake_m": "Distance to Lake (m)",
+    "dist_waterway_m": "Distance to Waterway (m)",
+    "dist_high_voltage_line_m": "Distance to High Voltage Line (m)",
+    "dist_railway_track_m": "Distance to Railway Track (m)",
+    "dist_wind_turbine_m": "Distance to Wind Turbine (m)",
+    "dist_traffic_count_m": "Distance to Traffic Counter (m)",
+    "dist_traffic_noise_m": "Distance to Traffic Noise (m)",
+    # Sales data
+    "sales_price": "Actual Sales Price (DKK)",
+    "trade_date": "Trade Date",
+    "price_2022": "Adjusted Price 2022 (DKK)",
+    "square_meter_price_2022": "Sales Price per m\u00b2 (DKK)",
+    "area_square_meter_price_2022": "Area Avg. Price per m\u00b2 (DKK)",
+    # Other
+    "building_usage": "Building Usage Code",
+    "condominium_tinglyst_area": "Registered Area (m\u00b2)",
+    "unit_area_total": "Total Unit Area (m\u00b2)",
+}
+
 
 class PropertyExplainer:
     """Loads hybrid model artifacts and explains individual property valuations."""
@@ -80,22 +169,66 @@ class PropertyExplainer:
         self.beta = artifacts["beta"]
         self.intercept = artifacts["intercept"]
         self.feature_names = artifacts["feature_names"]
-        self.tree = artifacts["tree"]
+        self.tree_sold = artifacts["tree_sold"]
         self.X_all = artifacts["X_all"]
         self.y_all = artifacts["y_all"]
         self.coords_rad = artifacts["coords_rad"]
+        self.sold_indices = artifacts["sold_indices"]
+        self.log_sales_sqm = artifacts["log_sales_sqm"]
         self.bfe_numbers = artifacts["bfe_numbers"]
+        self.addresses = artifacts["addresses"]
         self.property_values_2022 = artifacts["property_values_2022"]
         self.unit_areas = artifacts["unit_areas"]
         self.weights = artifacts["weights"]
         self.categorical_columns = artifacts["categorical_columns"]
         self.categorical_values = artifacts["categorical_values"]
+        self.floors = artifacts["floors"]
+        self.sides = artifacts["sides"]
+        self.raw_property_data = artifacts["raw_property_data"]
         self.metrics = artifacts["metrics"]
 
-        # Build BFE → row index lookup
+        # Build BFE -> row index lookup
         self.bfe_to_idx = {
             int(bfe): idx for idx, bfe in enumerate(self.bfe_numbers)
         }
+
+        # Build address -> BFE lookup (lowercase for case-insensitive search)
+        self.address_index: list[tuple[str, int]] = []
+        for idx, addr in enumerate(self.addresses):
+            addr_str = str(addr)
+            if addr_str:
+                self.address_index.append((addr_str.lower(), int(self.bfe_numbers[idx])))
+
+    def search(self, query: str, limit: int = 10) -> list[dict]:
+        """Search properties by BFE number prefix or address substring."""
+        results = []
+        q = query.strip()
+        q_lower = q.lower()
+
+        # BFE prefix search
+        if q.isdigit():
+            for bfe in self.bfe_to_idx:
+                if str(bfe).startswith(q):
+                    idx = self.bfe_to_idx[bfe]
+                    results.append({
+                        "bfe_number": bfe,
+                        "address": str(self.addresses[idx]),
+                    })
+                    if len(results) >= limit:
+                        break
+        else:
+            # Address substring search
+            for addr_lower, bfe in self.address_index:
+                if q_lower in addr_lower:
+                    idx = self.bfe_to_idx[bfe]
+                    results.append({
+                        "bfe_number": bfe,
+                        "address": str(self.addresses[idx]),
+                    })
+                    if len(results) >= limit:
+                        break
+
+        return results
 
     def explain(self, bfe_number: int) -> ExplanationResponse:
         idx = self.bfe_to_idx.get(bfe_number)
@@ -106,32 +239,67 @@ class PropertyExplainer:
         official_value = float(self.property_values_2022[idx])
         unit_area = int(self.unit_areas[idx])
         official_sqm = official_value / unit_area
+        address = str(self.addresses[idx])
 
-        # --- Find 10 nearest neighbours (including self) ---
+        # --- Find 10 nearest SOLD properties (with reranking) ---
         query_point = self.coords_rad[idx].reshape(1, -1)
-        distances, indices = self.tree.query(query_point, k=len(self.weights))
-        neighbor_idx = indices[0]
+        q_k = min(QUERY_K, len(self.sold_indices))
+        distances, sold_nn_local_raw = self.tree_sold.query(query_point, k=q_k)
 
-        # --- Base price: weighted average of neighbour log prices ---
-        neighbor_log_prices = self.y_all[neighbor_idx]
-        base_log_price = np.average(neighbor_log_prices, weights=self.weights)
+        sold_nn_local = rerank_neighbors(
+            target_full_idx=idx,
+            candidate_local=sold_nn_local_raw[0],
+            candidate_dists=distances[0],
+            sold_indices=self.sold_indices,
+            floors=self.floors,
+            sides=self.sides,
+            k=K_NEIGHBORS,
+        )
+        # Map local sold-tree indices back to full-array indices
+        neighbor_idx = self.sold_indices[sold_nn_local]
+
+        # --- Build neighbor list with sales data ---
+        def _safe_int(val):
+            if val is None or (isinstance(val, float) and np.isnan(val)):
+                return None
+            return int(val)
+
+        def _safe_float(val):
+            if val is None or (isinstance(val, float) and np.isnan(val)):
+                return None
+            return round(float(val), 2)
+
+        def _safe_str(val):
+            if val is None or (isinstance(val, float) and np.isnan(val)):
+                return None
+            return str(val)
+
+        neighbors = []
+        for ni in neighbor_idx:
+            row = self.raw_property_data.iloc[ni]
+            neighbors.append(Neighbor(
+                bfe_number=int(self.bfe_numbers[ni]),
+                address=str(self.addresses[ni]),
+                sales_price=_safe_int(row.get("sales_price")),
+                trade_date=_safe_str(row.get("trade_date")),
+                adjusted_price_2022=_safe_int(row.get("price_2022")),
+                sqm_price_2022=_safe_float(row.get("square_meter_price_2022")),
+            ))
+
+        # --- Base price: weighted avg of sold neighbours' sales sqm prices ---
+        neighbor_sales_log = self.log_sales_sqm[sold_nn_local]
+        base_log_price = float(np.average(neighbor_sales_log, weights=self.weights))
         base_price_dkk = float(np.exp(base_log_price))
 
         # --- Per-feature contributions ---
-        # Weighted average of neighbour feature vectors
-        neighbor_features = self.X_all[neighbor_idx]  # (K, n_features)
+        neighbor_features = self.X_all[neighbor_idx]
         weighted_neighbor_avg = np.average(
             neighbor_features, axis=0, weights=self.weights
         )
+        feature_diff = self.X_all[idx] - weighted_neighbor_avg
+        log_contributions = feature_diff * self.beta
 
-        # Difference: subject - weighted average of neighbours
-        feature_diff = self.X_all[idx] - weighted_neighbor_avg  # (n_features,)
-
-        # Log-space contribution per feature
-        log_contributions = feature_diff * self.beta  # (n_features,)
-
-        # Predicted log sqm price (same as the hybrid model formula)
-        # Using the full correction: weighted avg of per-neighbour corrections
+        # Predicted log sqm price (full correction formula)
         X_neighbors = self.X_all[neighbor_idx]
         diff_full = self.X_all[idx][None, :] - X_neighbors
         corrections_full = diff_full @ self.beta
@@ -144,15 +312,18 @@ class PropertyExplainer:
         # Convert log contributions to DKK/m2 (first-order approximation)
         dkk_contributions = base_price_dkk * log_contributions
 
-        # Nonlinear residual (gap between sum of approximations and actual)
+        # Nonlinear residual
         total_correction_dkk = predicted_sqm_dkk - base_price_dkk
         sum_approx = float(np.sum(dkk_contributions))
         nonlinear_residual = total_correction_dkk - sum_approx
 
-        # --- Collapse one-hot features to parent categories ---
+        # --- Collapse features (categoricals + groups) ---
         contributions = self._collapse_contributions(
             idx, dkk_contributions, nonlinear_residual
         )
+
+        # --- Build raw property data dict ---
+        property_data = self._get_raw_property_data(idx)
 
         # --- Compute valuations ---
         reconstructed_value = int(round(predicted_sqm_dkk * unit_area))
@@ -162,6 +333,7 @@ class PropertyExplainer:
 
         return ExplanationResponse(
             bfe_number=bfe_number,
+            address=address,
             official_valuation_2022=int(official_value),
             reconstructed_valuation=reconstructed_value,
             official_sqm_price=round(official_sqm, 2),
@@ -170,6 +342,8 @@ class PropertyExplainer:
             neighbor_base_price_sqm=round(base_price_dkk, 2),
             unit_area_residential=unit_area,
             contributions=contributions,
+            neighbors=neighbors,
+            property_data=property_data,
         )
 
     def _collapse_contributions(
@@ -178,13 +352,14 @@ class PropertyExplainer:
         dkk_contributions: np.ndarray,
         nonlinear_residual: float,
     ) -> list[FeatureContribution]:
-        """Collapse one-hot features into parent categories and sort by |effect|."""
+        """Collapse one-hot and grouped features, sort by |effect|."""
         collapsed: dict[str, float] = {}
         feature_values: dict[str, str] = {}
 
         cat_values_row = self.categorical_values.iloc[idx]
 
         for i, fname in enumerate(self.feature_names):
+            # Check categorical parent (one-hot encoded)
             parent = None
             for cat_col in self.categorical_columns:
                 if fname.startswith(cat_col + "_"):
@@ -195,6 +370,12 @@ class PropertyExplainer:
                 collapsed[parent] = collapsed.get(parent, 0.0) + dkk_contributions[i]
                 if parent not in feature_values:
                     feature_values[parent] = str(cat_values_row.get(parent, ""))
+            elif fname in FEATURE_GROUPS:
+                # Group derived features
+                group_name = FEATURE_GROUPS[fname]
+                collapsed[group_name] = collapsed.get(group_name, 0.0) + dkk_contributions[i]
+                if group_name not in feature_values:
+                    feature_values[group_name] = self._get_group_value(idx, group_name)
             else:
                 collapsed[fname] = float(dkk_contributions[i])
                 feature_values[fname] = self._get_feature_value(idx, fname)
@@ -221,9 +402,22 @@ class PropertyExplainer:
 
         return contributions
 
+    def _get_group_value(self, idx: int, group_name: str) -> str:
+        """Get the display value for a feature group."""
+        source = FEATURE_GROUP_VALUE_SOURCE.get(group_name)
+        if source is None and group_name == "Location":
+            # Show lat, lon
+            lat_idx = self.feature_names.index("centroid_lat")
+            lon_idx = self.feature_names.index("centroid_lon")
+            lat = self.X_all[idx, lat_idx]
+            lon = self.X_all[idx, lon_idx]
+            return f"{lat:.4f}, {lon:.4f}"
+        if source:
+            return self._get_feature_value(idx, source)
+        return ""
+
     def _get_feature_value(self, idx: int, feature_name: str) -> str:
         """Get the human-readable value of a numeric feature for display."""
-        # Find the feature index in the feature matrix
         try:
             feat_idx = self.feature_names.index(feature_name)
             val = self.X_all[idx, feat_idx]
@@ -232,3 +426,20 @@ class PropertyExplainer:
             return f"{val:.2f}"
         except ValueError:
             return ""
+
+    def _get_raw_property_data(self, idx: int) -> dict[str, str]:
+        """Build a dict of original property values for the variables view."""
+        row = self.raw_property_data.iloc[idx]
+        result = {}
+        for col in self.raw_property_data.columns:
+            display_name = RAW_DISPLAY_NAMES.get(col, col)
+            val = row[col]
+            if val is None or (isinstance(val, float) and np.isnan(val)):
+                result[display_name] = ""
+            elif isinstance(val, float) and val == int(val):
+                result[display_name] = f"{int(val):,}"
+            elif isinstance(val, float):
+                result[display_name] = f"{val:.2f}"
+            else:
+                result[display_name] = str(val)
+        return result

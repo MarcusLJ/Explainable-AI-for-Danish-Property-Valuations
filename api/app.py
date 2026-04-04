@@ -21,7 +21,7 @@ async def lifespan(app: FastAPI):
     explainer = PropertyExplainer(ARTIFACT_PATH)
     print(
         f"Loaded {len(explainer.bfe_to_idx):,} properties. "
-        f"Model metrics: R²={explainer.metrics['r2']:.4f}, "
+        f"Model metrics: R\u00b2={explainer.metrics['r2']:.4f}, "
         f"MAE={explainer.metrics['mae']:.0f}, "
         f"MAPE={explainer.metrics['mape']:.2%}"
     )
@@ -56,14 +56,11 @@ def explain_property(bfe_number: int):
 
 
 @app.get("/api/search")
-def search_bfe(q: str, limit: int = 10):
-    """Search BFE numbers by prefix (for autocomplete)."""
-    matches = [
-        bfe for bfe in explainer.bfe_to_idx
-        if str(bfe).startswith(q)
-    ]
-    return {"results": sorted(matches)[:limit]}
+def search_properties(q: str, limit: int = 10):
+    """Search properties by BFE number prefix or address substring."""
+    results = explainer.search(q, limit=limit)
+    return {"results": results}
 
 
-# Serve frontend static files (must be last — catches all unmatched routes)
+# Serve frontend static files (must be last - catches all unmatched routes)
 app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")

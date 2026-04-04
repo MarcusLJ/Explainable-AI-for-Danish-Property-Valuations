@@ -20,6 +20,7 @@ Output: models/artifacts/hybrid_model.joblib
 """
 
 import os
+import re
 import time
 
 import joblib
@@ -37,6 +38,7 @@ from sklearn.neighbors import BallTree
 # Paths
 # ---------------------------------------------------------------------------
 DATA_PATH = "data/processed_data/condominiums_with_area_prices.csv"
+RAW_DATA_PATH = "data/raw_data/condominiums_features.csv"
 ARTIFACT_PATH = "models/artifacts/hybrid_model.joblib"
 
 # ---------------------------------------------------------------------------
@@ -118,7 +120,41 @@ TRAFFIC_POI_COLS = [
 # Spatial nearest-neighbour settings
 # ---------------------------------------------------------------------------
 K_NEIGHBORS = 10
+QUERY_K = 50  # fetch extra candidates for tiebreaking within same building
 NEIGHBOR_WEIGHTS = np.array([19, 17, 15, 13, 11, 9, 7, 5, 3, 1])
+SAME_LOCATION_THRESHOLD = 1e-10  # radians — units in same building have distance ≈ 0
+
+# Columns to load from raw_data CSV (address + building characteristics)
+RAW_COLS_FROM_RAW = [
+    "bfe_number", "address",
+]
+
+# Columns to preserve from processed data for the variables display view
+# These include everything interesting before model transformations
+DISPLAY_COLS_FROM_PROCESSED = [
+    "bfe_number", "municipality_code", "zip_code", "zip_name",
+    "centroid_lat", "centroid_lon", "construction_year", "energy_label",
+    "cadastre_registered_area", "rebuilding_year", "material_exterior_wall",
+    "material_roofing", "number_floors", "heating_installation",
+    "heating_supplementary", "number_units_in_building", "has_elevator",
+    "slks_preserved", "slks_conservation_value", "slks_preservation_status",
+    "unit_area_residential", "number_rooms", "facilities_kitchen",
+    "number_bathrooms", "number_flushing_toilets", "balcony_area",
+    "area_common_access_share", "unit_floor", "plan_usage_general",
+    "plan_max_floors", "plan_max_constructed_percentage_area",
+    "property_value_preliminary_2022", "land_value_preliminary_2022",
+    "property_value_preliminary_2024", "land_value_preliminary_2024",
+    # Distance / POI columns (from processed data, pre-clipping values)
+    "dist_bus_m", "dist_metro_m", "dist_motorway_entrance_m", "dist_train_m",
+    "dist_coastline_m", "dist_forest_m", "dist_lake_m", "dist_waterway_m",
+    "dist_high_voltage_line_m", "dist_railway_track_m", "dist_wind_turbine_m",
+    "dist_traffic_count_m", "dist_traffic_noise_m",
+    # Sales data
+    "sales_price", "trade_date", "price_2022", "square_meter_price_2022",
+    "area_square_meter_price_2022",
+    # Other useful columns
+    "building_usage", "condominium_tinglyst_area", "unit_area_total",
+]
 
 # ---------------------------------------------------------------------------
 # Municipality code → Region code  (official Danish NUTS mapping, 98 entries)
@@ -152,7 +188,94 @@ MUNICIPALITY_TO_REGION = {
 
 
 # ---------------------------------------------------------------------------
-# Helpers
+# Address parsing helpers
+# ---------------------------------------------------------------------------
+_FLOOR_SIDE_RE = re.compile(r"(\d+|st)\.\s*(\w+)")
+
+
+def parse_side(address: str) -> str:
+    """Extract side code (tv/th/mf) from a Danish address string.
+
+    Returns "tv", "th", "mf", or "" if no recognisable side.
+    """
+    m = _FLOOR_SIDE_RE.search(str(address))
+    if m:
+        side = m.group(2).lower()
+        if side in ("tv", "th", "mf"):
+            return side
+    return ""
+
+
+def side_sort_key(target_side: str, neighbor_side: str) -> int:
+    """Return a sort key for neighbor_side relative to target_side.
+
+    If target is "tv": prefer tv(0) > mf(1) > th(2)
+    If target is "th": prefer th(0) > mf(1) > tv(2)
+    If target is "mf" or "":  side doesn't matter, return 0.
+    """
+    if target_side not in ("tv", "th"):
+        return 0
+    if neighbor_side == target_side:
+        return 0
+    if neighbor_side == "mf":
+        return 1
+    if neighbor_side in ("tv", "th"):
+        return 2
+    return 1  # numeric or unknown side
+
+
+def rerank_neighbors(
+    target_full_idx: int,
+    candidate_local: np.ndarray,
+    candidate_dists: np.ndarray,
+    sold_indices: np.ndarray,
+    floors: np.ndarray,
+    sides: np.ndarray,
+    k: int = K_NEIGHBORS,
+) -> np.ndarray:
+    """Re-sort BallTree candidates so that same-building ties are broken
+    by self-priority, floor proximity, then side preference.
+
+    Parameters
+    ----------
+    target_full_idx : int — index of the target property in the full arrays
+    candidate_local : (Q,) — local indices into the sold array from BallTree
+    candidate_dists : (Q,) — haversine distances from BallTree
+    sold_indices : (N_sold,) — mapping from local sold index to full index
+    floors : (N_all,) — unit_floor for every property (full array)
+    sides : (N_all,) — side string for every property (full array, object)
+    k : int — how many neighbors to return
+
+    Returns
+    -------
+    selected_local : (k,) — local sold-array indices of the best k neighbors
+    """
+    candidate_full = sold_indices[candidate_local]
+    target_floor = floors[target_full_idx]
+    target_side = sides[target_full_idx]
+
+    # Build sort keys for each candidate
+    n = len(candidate_local)
+    sort_keys = np.empty(n, dtype=[
+        ("is_not_self", "i1"),      # 0 if self, 1 otherwise (self first)
+        ("distance", "f8"),         # haversine distance
+        ("floor_diff", "i4"),       # |target_floor - neighbor_floor|
+        ("side_key", "i1"),         # side preference
+    ])
+
+    sort_keys["is_not_self"] = (candidate_full != target_full_idx).astype(np.int8)
+    sort_keys["distance"] = candidate_dists
+    sort_keys["floor_diff"] = np.abs(floors[candidate_full] - target_floor)
+
+    for i in range(n):
+        sort_keys["side_key"][i] = side_sort_key(target_side, str(sides[candidate_full[i]]))
+
+    order = np.argsort(sort_keys, order=("is_not_self", "distance", "floor_diff", "side_key"))
+    return candidate_local[order[:k]]
+
+
+# ---------------------------------------------------------------------------
+# Data loading helpers
 # ---------------------------------------------------------------------------
 def load_and_preprocess(path: str) -> pd.DataFrame:
     """Load data, filter rows, engineer features, add region codes.
@@ -219,12 +342,13 @@ def prepare_features(df: pd.DataFrame):
     """
     y = df["log_property_value_square_meter"]
 
-    X = df.drop(columns=DROP_COLS)
+    X = df.drop(columns=DROP_COLS, errors="ignore")
     X = X.drop(
         columns=[
             "log_property_value_square_meter",
             "property_value_preliminary_2022",
             "area_square_meter_price_2022",
+            "address",
             "log_area_prices",
         ]
     )
@@ -238,32 +362,91 @@ def prepare_features(df: pd.DataFrame):
     return X, y, list(X.columns)
 
 
-def fit_hybrid_model(X_all, y_all, coords):
+def fit_hybrid_model(X_all, y_all, coords, sold_mask, log_sales_sqm, floors, sides):
     """Fit the hybrid comparable-sales + hedonic regression model.
 
-    Returns (model, tree, y_pred_log, distances, indices, metrics).
+    The model follows Vurderingsstyrelsen's intended approach:
+      1. OLS hedonic model fitted on ALL properties (target: log official valuation/m²)
+      2. BallTree built on SOLD properties only (~88K with 2016-2022 sales)
+      3. For each property query 50 nearest sold, rerank by self-priority /
+         floor proximity / side preference, select top 10
+      4. Base price = weighted avg of 10 nearest sold properties' sales sqm prices
+      5. Hedonic correction = feature differences vs those same sold comparables × beta
+      6. Predicted price = base + correction
     """
-    # Step 1: OLS hedonic model
+    # Step 1: OLS hedonic model on all properties
     model = LinearRegression()
     model.fit(X_all, y_all)
     beta = model.coef_
 
-    # Step 2: Spatial nearest neighbours
+    # Step 2: BallTree on SOLD properties only
+    sold_indices = np.where(sold_mask)[0]
     coords_rad = np.radians(coords)
-    tree = BallTree(coords_rad, metric="haversine")
-    distances, indices = tree.query(coords_rad, k=K_NEIGHBORS)
+    coords_sold_rad = coords_rad[sold_indices]
+    tree_sold = BallTree(coords_sold_rad, metric="haversine")
 
-    # Step 3: Weighted average of neighbour log prices
-    neighbor_price = np.average(y_all[indices], axis=1, weights=NEIGHBOR_WEIGHTS)
+    print(f"  OLS fitted on {len(y_all):,} properties")
+    print(f"  BallTree built on {len(sold_indices):,} sold properties")
 
-    # Step 4: Hedonic correction term
-    X_neighbors = X_all[indices]
-    diff = X_all[:, None, :] - X_neighbors
-    corrections = diff @ beta
-    weighted_corrections = np.average(corrections, axis=1, weights=NEIGHBOR_WEIGHTS)
+    # Step 3: Query extra candidates, then rerank
+    q_k = min(QUERY_K, len(sold_indices))
+    distances_raw, nn_local_raw = tree_sold.query(coords_rad, k=q_k)
 
-    # Step 5: Hybrid prediction
-    y_pred_log = neighbor_price + weighted_corrections
+    N = len(y_all)
+    nn_local_final = np.empty((N, K_NEIGHBORS), dtype=np.intp)
+
+    # Identify which rows need reranking (have ties at shortest distance)
+    needs_rerank = distances_raw[:, 0] >= 0  # start True for all
+    if q_k > K_NEIGHBORS:
+        # Only rerank rows where 2nd neighbor is at same distance as 1st
+        needs_rerank = (
+            np.abs(distances_raw[:, 1] - distances_raw[:, 0])
+            < SAME_LOCATION_THRESHOLD
+        )
+
+    n_rerank = needs_rerank.sum()
+    print(f"  Reranking {n_rerank:,} / {N:,} properties with same-building ties")
+
+    # Fast path: rows without ties just take first K from BallTree
+    no_rerank = ~needs_rerank
+    nn_local_final[no_rerank] = nn_local_raw[no_rerank, :K_NEIGHBORS]
+
+    # Slow path: rerank rows with ties
+    rerank_indices = np.where(needs_rerank)[0]
+    for i in rerank_indices:
+        nn_local_final[i] = rerank_neighbors(
+            target_full_idx=i,
+            candidate_local=nn_local_raw[i],
+            candidate_dists=distances_raw[i],
+            sold_indices=sold_indices,
+            floors=floors,
+            sides=sides,
+            k=K_NEIGHBORS,
+        )
+
+    del distances_raw, nn_local_raw  # free memory
+
+    # Map local sold indices to full-array indices
+    nn_full_final = sold_indices[nn_local_final]
+
+    # Step 4: Base price = weighted avg of sold neighbours' sales sqm prices
+    neighbor_sales = log_sales_sqm[nn_local_final]  # (N, K)
+    base_log_price = np.average(neighbor_sales, axis=1, weights=NEIGHBOR_WEIGHTS)
+
+    # Step 5: Hedonic correction (chunked to limit memory)
+    chunk_size = 10_000
+    weighted_corrections = np.empty(N, dtype=float)
+    for start in range(0, N, chunk_size):
+        end = min(start + chunk_size, N)
+        X_nb = X_all[nn_full_final[start:end]]  # (chunk, K, F)
+        diff = X_all[start:end, None, :] - X_nb
+        corrections = diff @ beta
+        weighted_corrections[start:end] = np.average(
+            corrections, axis=1, weights=NEIGHBOR_WEIGHTS
+        )
+
+    # Step 6: Hybrid prediction
+    y_pred_log = base_log_price + weighted_corrections
 
     y_pred = np.exp(y_pred_log)
     y_true = np.exp(y_all)
@@ -274,21 +457,27 @@ def fit_hybrid_model(X_all, y_all, coords):
 
     metrics = {"r2": r2, "mae": mae, "mape": mape}
 
-    return model, tree, coords_rad, y_pred_log, metrics
+    return model, tree_sold, coords_rad, sold_indices, metrics
 
 
 def save_artifacts(
     path,
     model,
-    tree,
+    tree_sold,
     feature_names,
     X_all,
     y_all,
     coords_rad,
+    sold_indices,
+    log_sales_sqm,
     bfe_numbers,
     property_values_2022,
     unit_areas,
+    addresses,
     categorical_values,
+    floors,
+    sides,
+    raw_property_data,
     metrics,
 ):
     """Serialize all model artifacts to a single joblib file."""
@@ -296,16 +485,22 @@ def save_artifacts(
         "beta": model.coef_,
         "intercept": model.intercept_,
         "feature_names": feature_names,
-        "tree": tree,
+        "tree_sold": tree_sold,
         "X_all": X_all,
         "y_all": y_all,
         "coords_rad": coords_rad,
+        "sold_indices": sold_indices,
+        "log_sales_sqm": log_sales_sqm,
         "bfe_numbers": bfe_numbers,
         "property_values_2022": property_values_2022,
         "unit_areas": unit_areas,
+        "addresses": addresses,
+        "floors": floors,
+        "sides": sides,
         "weights": NEIGHBOR_WEIGHTS,
         "categorical_columns": CATEGORICAL_COLS,
         "categorical_values": categorical_values,
+        "raw_property_data": raw_property_data,
         "metrics": metrics,
     }
 
@@ -320,13 +515,44 @@ def save_artifacts(
 # Main
 # ---------------------------------------------------------------------------
 def main() -> None:
+    np.random.seed(42)
     t0 = time.perf_counter()
 
     print("Loading data ...", flush=True)
+    df_raw_csv = pd.read_csv(DATA_PATH, low_memory=False)
+    print(f"  Loaded: {df_raw_csv.shape[0]:,} rows x {df_raw_csv.shape[1]} cols")
+
+    # Capture raw property data BEFORE any transformations (for variables view)
+    display_cols = [c for c in DISPLAY_COLS_FROM_PROCESSED if c in df_raw_csv.columns]
+    raw_property_data = df_raw_csv[display_cols].copy()
+
+    # Load addresses from raw data (not in processed data)
+    print("\nLoading addresses from raw data ...", flush=True)
+    addr_df = pd.read_csv(RAW_DATA_PATH, usecols=RAW_COLS_FROM_RAW, low_memory=False)
+    raw_property_data = raw_property_data.merge(
+        addr_df, on="bfe_number", how="left"
+    )
+    raw_property_data["address"] = raw_property_data["address"].fillna("")
+
+    # Now run the preprocessing pipeline
     df = load_and_preprocess(DATA_PATH)
+
+    # Add addresses to main df
+    df = df.merge(addr_df, on="bfe_number", how="left")
+    df["address"] = df["address"].fillna("")
+    print(f"  Matched {(df['address'] != '').sum():,} addresses")
+
+    # Align raw_property_data to the filtered df (same rows, same order)
+    raw_property_data = raw_property_data[
+        raw_property_data["bfe_number"].isin(df["bfe_number"])
+    ].copy()
+    # Reorder to match df's bfe_number order
+    bfe_order = df["bfe_number"].reset_index(drop=True)
+    raw_property_data = raw_property_data.set_index("bfe_number").loc[bfe_order].reset_index()
 
     # Preserve metadata before feature preparation drops columns
     bfe_numbers = df["bfe_number"].to_numpy()
+    addresses = df["address"].to_numpy()
     property_values_2022 = df["property_value_preliminary_2022"].to_numpy()
     unit_areas = df["unit_area_residential"].to_numpy()
     coords = df[["centroid_lat", "centroid_lon"]].to_numpy(dtype=float)
@@ -337,6 +563,21 @@ def main() -> None:
     ].copy()
     categorical_values.index = range(len(categorical_values))
 
+    # Identify sold properties and their sales sqm prices
+    sold_mask = (
+        df["square_meter_price_2022"].notna()
+        & (df["square_meter_price_2022"] > 0)
+    ).to_numpy()
+    log_sales_sqm = np.log(
+        df.loc[sold_mask, "square_meter_price_2022"].to_numpy(dtype=float)
+    )
+    print(f"\n  Sold properties: {sold_mask.sum():,} / {len(sold_mask):,}")
+
+    # Parse floor and side from addresses for neighbor tiebreaking
+    floors = df["unit_floor"].to_numpy(dtype=int)
+    sides = np.array([parse_side(a) for a in addresses], dtype=object)
+    print(f"  Parsed sides: {(sides != '').sum():,} with tv/th/mf")
+
     print("\nPreparing features ...", flush=True)
     X, y, feature_names = prepare_features(df)
 
@@ -344,8 +585,8 @@ def main() -> None:
     y_all = y.to_numpy(dtype=float)
 
     print("\nFitting hybrid model ...", flush=True)
-    model, tree, coords_rad, y_pred_log, metrics = fit_hybrid_model(
-        X_all, y_all, coords
+    model, tree_sold, coords_rad, sold_indices, metrics = fit_hybrid_model(
+        X_all, y_all, coords, sold_mask, log_sales_sqm, floors, sides
     )
 
     print(f"\n  R²:   {metrics['r2']:.6f}")
@@ -356,15 +597,21 @@ def main() -> None:
     save_artifacts(
         ARTIFACT_PATH,
         model,
-        tree,
+        tree_sold,
         feature_names,
         X_all,
         y_all,
         coords_rad,
+        sold_indices,
+        log_sales_sqm,
         bfe_numbers,
         property_values_2022,
         unit_areas,
+        addresses,
         categorical_values,
+        floors,
+        sides,
+        raw_property_data,
         metrics,
     )
 
