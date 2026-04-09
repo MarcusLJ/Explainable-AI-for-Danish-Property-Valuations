@@ -4,9 +4,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .explain import PropertyExplainer
+from .llm import stream_narrative
 from .schemas import ExplanationResponse
 
 ARTIFACT_PATH = "models/artifacts/hybrid_model.joblib"
@@ -53,6 +55,18 @@ def explain_property(bfe_number: int):
         return explainer.explain(bfe_number)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"BFE number {bfe_number} not found")
+
+
+@app.get("/api/explain/{bfe_number}/narrative")
+async def explain_narrative(bfe_number: int):
+    try:
+        data = explainer.explain(bfe_number)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"BFE number {bfe_number} not found")
+    try:
+        return StreamingResponse(stream_narrative(data), media_type="text/plain")
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
 
 
 @app.get("/api/search")
