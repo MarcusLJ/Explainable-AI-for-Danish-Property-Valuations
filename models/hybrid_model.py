@@ -38,7 +38,6 @@ from sklearn.neighbors import BallTree
 # Paths
 # ---------------------------------------------------------------------------
 DATA_PATH = "data/processed_data/condominiums_with_area_prices.csv"
-RAW_DATA_PATH = "data/raw_data/condominiums_features.csv"
 ARTIFACT_PATH = "models/artifacts/hybrid_model.joblib"
 
 # ---------------------------------------------------------------------------
@@ -124,15 +123,10 @@ QUERY_K = 50  # fetch extra candidates for tiebreaking within same building
 NEIGHBOR_WEIGHTS = np.array([19, 17, 15, 13, 11, 9, 7, 5, 3, 1])
 SAME_LOCATION_THRESHOLD = 1e-10  # radians — units in same building have distance ≈ 0
 
-# Columns to load from raw_data CSV (address + building characteristics)
-RAW_COLS_FROM_RAW = [
-    "bfe_number", "address",
-]
-
 # Columns to preserve from processed data for the variables display view
 # These include everything interesting before model transformations
 DISPLAY_COLS_FROM_PROCESSED = [
-    "bfe_number", "municipality_code", "zip_code", "zip_name",
+    "bfe_number", "address", "municipality_code", "zip_code", "zip_name",
     "centroid_lat", "centroid_lon", "construction_year", "energy_label",
     "cadastre_registered_area", "rebuilding_year", "material_exterior_wall",
     "material_roofing", "number_floors", "heating_installation",
@@ -526,21 +520,9 @@ def main() -> None:
     display_cols = [c for c in DISPLAY_COLS_FROM_PROCESSED if c in df_raw_csv.columns]
     raw_property_data = df_raw_csv[display_cols].copy()
 
-    # Load addresses from raw data (not in processed data)
-    print("\nLoading addresses from raw data ...", flush=True)
-    addr_df = pd.read_csv(RAW_DATA_PATH, usecols=RAW_COLS_FROM_RAW, low_memory=False)
-    raw_property_data = raw_property_data.merge(
-        addr_df, on="bfe_number", how="left"
-    )
-    raw_property_data["address"] = raw_property_data["address"].fillna("")
-
     # Now run the preprocessing pipeline
     df = load_and_preprocess(DATA_PATH)
-
-    # Add addresses to main df
-    df = df.merge(addr_df, on="bfe_number", how="left")
     df["address"] = df["address"].fillna("")
-    print(f"  Matched {(df['address'] != '').sum():,} addresses")
 
     # Align raw_property_data to the filtered df (same rows, same order)
     raw_property_data = raw_property_data[
