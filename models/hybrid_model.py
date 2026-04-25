@@ -65,6 +65,7 @@ DROP_COLS = [
     "esg_waterways_score",
     "plan_max_building_height",
     "condominium_distribution_figure",
+    "plan_usage"
 ]
 
 # ---------------------------------------------------------------------------

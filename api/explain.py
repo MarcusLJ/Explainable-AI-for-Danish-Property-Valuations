@@ -35,7 +35,6 @@ FEATURE_DISPLAY_NAMES = {
     "unit_floor": "Floor Number",
     # Planning
     "zip_code": "Zip Code",
-    "plan_usage": "Plan Usage Code",
     "plan_max_floors": "Max Allowed Floors (plan)",
     "plan_max_constructed_percentage_area": "Max Built Percentage (plan)",
     # Transport POI
