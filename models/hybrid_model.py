@@ -65,7 +65,7 @@ DROP_COLS = [
     "esg_waterways_score",
     "plan_max_building_height",
     "condominium_distribution_figure",
-    "plan_usage"
+    "plan_usage",
 ]
 
 # ---------------------------------------------------------------------------
@@ -127,28 +127,66 @@ SAME_LOCATION_THRESHOLD = 1e-10  # radians — units in same building have dista
 # Columns to preserve from processed data for the variables display view
 # These include everything interesting before model transformations
 DISPLAY_COLS_FROM_PROCESSED = [
-    "bfe_number", "address", "municipality_code", "zip_code", "zip_name",
-    "centroid_lat", "centroid_lon", "construction_year", "energy_label",
-    "cadastre_registered_area", "rebuilding_year", "material_exterior_wall",
-    "material_roofing", "number_floors", "heating_installation",
-    "heating_supplementary", "number_units_in_building", "has_elevator",
-    "slks_preserved", "slks_conservation_value", "slks_preservation_status",
-    "unit_area_residential", "number_rooms", "facilities_kitchen",
-    "number_bathrooms", "number_flushing_toilets", "balcony_area",
-    "area_common_access_share", "unit_floor", "plan_usage_general",
-    "plan_max_floors", "plan_max_constructed_percentage_area",
-    "property_value_preliminary_2022", "land_value_preliminary_2022",
-    "property_value_preliminary_2024", "land_value_preliminary_2024",
+    "bfe_number",
+    "address",
+    "municipality_code",
+    "zip_code",
+    "zip_name",
+    "centroid_lat",
+    "centroid_lon",
+    "construction_year",
+    "energy_label",
+    "cadastre_registered_area",
+    "rebuilding_year",
+    "material_exterior_wall",
+    "material_roofing",
+    "number_floors",
+    "heating_installation",
+    "heating_supplementary",
+    "number_units_in_building",
+    "has_elevator",
+    "slks_preserved",
+    "slks_conservation_value",
+    "slks_preservation_status",
+    "unit_area_residential",
+    "number_rooms",
+    "facilities_kitchen",
+    "number_bathrooms",
+    "number_flushing_toilets",
+    "balcony_area",
+    "area_common_access_share",
+    "unit_floor",
+    "plan_usage_general",
+    "plan_max_floors",
+    "plan_max_constructed_percentage_area",
+    "property_value_preliminary_2022",
+    "land_value_preliminary_2022",
+    "property_value_preliminary_2024",
+    "land_value_preliminary_2024",
     # Distance / POI columns (from processed data, pre-clipping values)
-    "dist_bus_m", "dist_metro_m", "dist_motorway_entrance_m", "dist_train_m",
-    "dist_coastline_m", "dist_forest_m", "dist_lake_m", "dist_waterway_m",
-    "dist_high_voltage_line_m", "dist_railway_track_m", "dist_wind_turbine_m",
-    "dist_traffic_count_m", "dist_traffic_noise_m",
+    "dist_bus_m",
+    "dist_metro_m",
+    "dist_motorway_entrance_m",
+    "dist_train_m",
+    "dist_coastline_m",
+    "dist_forest_m",
+    "dist_lake_m",
+    "dist_waterway_m",
+    "dist_high_voltage_line_m",
+    "dist_railway_track_m",
+    "dist_wind_turbine_m",
+    "dist_traffic_count_m",
+    "dist_traffic_noise_m",
     # Sales data
-    "sales_price", "trade_date", "price_2022", "square_meter_price_2022",
+    "sales_price",
+    "trade_date",
+    "price_2022",
+    "square_meter_price_2022",
     "area_square_meter_price_2022",
     # Other useful columns
-    "building_usage", "condominium_tinglyst_area", "unit_area_total",
+    "building_usage",
+    "condominium_tinglyst_area",
+    "unit_area_total",
 ]
 
 # ---------------------------------------------------------------------------
@@ -158,27 +196,108 @@ DISPLAY_COLS_FROM_PROCESSED = [
 # ---------------------------------------------------------------------------
 MUNICIPALITY_TO_REGION = {
     # Region Hovedstaden (84) — 29 municipalities
-    101: 84, 147: 84, 151: 84, 153: 84, 155: 84, 157: 84, 159: 84,
-    161: 84, 163: 84, 165: 84, 167: 84, 169: 84, 173: 84, 175: 84,
-    183: 84, 185: 84, 187: 84, 190: 84, 201: 84, 210: 84, 217: 84,
-    219: 84, 223: 84, 230: 84, 240: 84, 250: 84, 260: 84, 270: 84,
+    101: 84,
+    147: 84,
+    151: 84,
+    153: 84,
+    155: 84,
+    157: 84,
+    159: 84,
+    161: 84,
+    163: 84,
+    165: 84,
+    167: 84,
+    169: 84,
+    173: 84,
+    175: 84,
+    183: 84,
+    185: 84,
+    187: 84,
+    190: 84,
+    201: 84,
+    210: 84,
+    217: 84,
+    219: 84,
+    223: 84,
+    230: 84,
+    240: 84,
+    250: 84,
+    260: 84,
+    270: 84,
     400: 84,
     # Region Sjælland (85) — 17 municipalities
-    253: 85, 259: 85, 265: 85, 269: 85, 306: 85, 316: 85, 320: 85,
-    326: 85, 329: 85, 330: 85, 336: 85, 340: 85, 350: 85, 360: 85,
-    370: 85, 376: 85, 390: 85,
+    253: 85,
+    259: 85,
+    265: 85,
+    269: 85,
+    306: 85,
+    316: 85,
+    320: 85,
+    326: 85,
+    329: 85,
+    330: 85,
+    336: 85,
+    340: 85,
+    350: 85,
+    360: 85,
+    370: 85,
+    376: 85,
+    390: 85,
     # Region Syddanmark (83) — 22 municipalities
-    410: 83, 420: 83, 430: 83, 440: 83, 450: 83, 461: 83, 479: 83,
-    480: 83, 482: 83, 492: 83, 510: 83, 530: 83, 540: 83, 550: 83,
-    561: 83, 563: 83, 573: 83, 575: 83, 580: 83, 607: 83, 621: 83,
+    410: 83,
+    420: 83,
+    430: 83,
+    440: 83,
+    450: 83,
+    461: 83,
+    479: 83,
+    480: 83,
+    482: 83,
+    492: 83,
+    510: 83,
+    530: 83,
+    540: 83,
+    550: 83,
+    561: 83,
+    563: 83,
+    573: 83,
+    575: 83,
+    580: 83,
+    607: 83,
+    621: 83,
     630: 83,
     # Region Midtjylland (82) — 19 municipalities
-    615: 82, 657: 82, 661: 82, 665: 82, 671: 82, 706: 82, 707: 82,
-    710: 82, 727: 82, 730: 82, 740: 82, 741: 82, 746: 82, 751: 82,
-    756: 82, 760: 82, 766: 82, 779: 82, 791: 82,
+    615: 82,
+    657: 82,
+    661: 82,
+    665: 82,
+    671: 82,
+    706: 82,
+    707: 82,
+    710: 82,
+    727: 82,
+    730: 82,
+    740: 82,
+    741: 82,
+    746: 82,
+    751: 82,
+    756: 82,
+    760: 82,
+    766: 82,
+    779: 82,
+    791: 82,
     # Region Nordjylland (81) — 11 municipalities
-    773: 81, 787: 81, 810: 81, 813: 81, 820: 81, 825: 81, 840: 81,
-    846: 81, 849: 81, 851: 81, 860: 81,
+    773: 81,
+    787: 81,
+    810: 81,
+    813: 81,
+    820: 81,
+    825: 81,
+    840: 81,
+    846: 81,
+    849: 81,
+    851: 81,
+    860: 81,
 }
 
 
@@ -251,21 +370,28 @@ def rerank_neighbors(
 
     # Build sort keys for each candidate
     n = len(candidate_local)
-    sort_keys = np.empty(n, dtype=[
-        ("is_not_self", "i1"),      # 0 if self, 1 otherwise (self first)
-        ("distance", "f8"),         # haversine distance
-        ("floor_diff", "i4"),       # |target_floor - neighbor_floor|
-        ("side_key", "i1"),         # side preference
-    ])
+    sort_keys = np.empty(
+        n,
+        dtype=[
+            ("is_not_self", "i1"),  # 0 if self, 1 otherwise (self first)
+            ("distance", "f8"),  # haversine distance
+            ("floor_diff", "i4"),  # |target_floor - neighbor_floor|
+            ("side_key", "i1"),  # side preference
+        ],
+    )
 
     sort_keys["is_not_self"] = (candidate_full != target_full_idx).astype(np.int8)
     sort_keys["distance"] = candidate_dists
     sort_keys["floor_diff"] = np.abs(floors[candidate_full] - target_floor)
 
     for i in range(n):
-        sort_keys["side_key"][i] = side_sort_key(target_side, str(sides[candidate_full[i]]))
+        sort_keys["side_key"][i] = side_sort_key(
+            target_side, str(sides[candidate_full[i]])
+        )
 
-    order = np.argsort(sort_keys, order=("is_not_self", "distance", "floor_diff", "side_key"))
+    order = np.argsort(
+        sort_keys, order=("is_not_self", "distance", "floor_diff", "side_key")
+    )
     return candidate_local[order[:k]]
 
 
@@ -286,12 +412,10 @@ def load_and_preprocess(path: str) -> pd.DataFrame:
     df = df[df["property_value_preliminary_2022"].notna()]
     df = df[df["area_square_meter_price_2022"] > 0]
     df = df[
-        (df["property_value_preliminary_2022"] > 0)
-        & (df["unit_area_residential"] > 0)
+        (df["property_value_preliminary_2022"] > 0) & (df["unit_area_residential"] > 0)
     ]
     print(
-        f"  Filtered: removed {before - len(df):,} invalid rows "
-        f"({len(df):,} remaining)"
+        f"  Filtered: removed {before - len(df):,} invalid rows ({len(df):,} remaining)"
     )
 
     # --- POI distance clipping (notebook cell 10) ---
@@ -395,8 +519,7 @@ def fit_hybrid_model(X_all, y_all, coords, sold_mask, log_sales_sqm, floors, sid
     if q_k > K_NEIGHBORS:
         # Only rerank rows where 2nd neighbor is at same distance as 1st
         needs_rerank = (
-            np.abs(distances_raw[:, 1] - distances_raw[:, 0])
-            < SAME_LOCATION_THRESHOLD
+            np.abs(distances_raw[:, 1] - distances_raw[:, 0]) < SAME_LOCATION_THRESHOLD
         )
 
     n_rerank = needs_rerank.sum()
@@ -531,7 +654,9 @@ def main() -> None:
     ].copy()
     # Reorder to match df's bfe_number order
     bfe_order = df["bfe_number"].reset_index(drop=True)
-    raw_property_data = raw_property_data.set_index("bfe_number").loc[bfe_order].reset_index()
+    raw_property_data = (
+        raw_property_data.set_index("bfe_number").loc[bfe_order].reset_index()
+    )
 
     # Preserve metadata before feature preparation drops columns
     bfe_numbers = df["bfe_number"].to_numpy()
@@ -541,15 +666,12 @@ def main() -> None:
     coords = df[["centroid_lat", "centroid_lon"]].to_numpy(dtype=float)
 
     # Store original categorical values for explanation display
-    categorical_values = df[
-        [c for c in CATEGORICAL_COLS if c in df.columns]
-    ].copy()
+    categorical_values = df[[c for c in CATEGORICAL_COLS if c in df.columns]].copy()
     categorical_values.index = range(len(categorical_values))
 
     # Identify sold properties and their sales sqm prices
     sold_mask = (
-        df["square_meter_price_2022"].notna()
-        & (df["square_meter_price_2022"] > 0)
+        df["square_meter_price_2022"].notna() & (df["square_meter_price_2022"] > 0)
     ).to_numpy()
     log_sales_sqm = np.log(
         df.loc[sold_mask, "square_meter_price_2022"].to_numpy(dtype=float)

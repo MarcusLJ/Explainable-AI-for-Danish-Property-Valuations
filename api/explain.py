@@ -187,16 +187,16 @@ class PropertyExplainer:
         self.metrics = artifacts["metrics"]
 
         # Build BFE -> row index lookup
-        self.bfe_to_idx = {
-            int(bfe): idx for idx, bfe in enumerate(self.bfe_numbers)
-        }
+        self.bfe_to_idx = {int(bfe): idx for idx, bfe in enumerate(self.bfe_numbers)}
 
         # Build address -> BFE lookup (lowercase for case-insensitive search)
         self.address_index: list[tuple[str, int]] = []
         for idx, addr in enumerate(self.addresses):
             addr_str = str(addr)
             if addr_str:
-                self.address_index.append((addr_str.lower(), int(self.bfe_numbers[idx])))
+                self.address_index.append(
+                    (addr_str.lower(), int(self.bfe_numbers[idx]))
+                )
 
     def search(self, query: str, limit: int = 10) -> list[dict]:
         """Search properties by BFE number prefix or address substring."""
@@ -209,10 +209,12 @@ class PropertyExplainer:
             for bfe in self.bfe_to_idx:
                 if str(bfe).startswith(q):
                     idx = self.bfe_to_idx[bfe]
-                    results.append({
-                        "bfe_number": bfe,
-                        "address": str(self.addresses[idx]),
-                    })
+                    results.append(
+                        {
+                            "bfe_number": bfe,
+                            "address": str(self.addresses[idx]),
+                        }
+                    )
                     if len(results) >= limit:
                         break
         else:
@@ -220,10 +222,12 @@ class PropertyExplainer:
             for addr_lower, bfe in self.address_index:
                 if q_lower in addr_lower:
                     idx = self.bfe_to_idx[bfe]
-                    results.append({
-                        "bfe_number": bfe,
-                        "address": str(self.addresses[idx]),
-                    })
+                    results.append(
+                        {
+                            "bfe_number": bfe,
+                            "address": str(self.addresses[idx]),
+                        }
+                    )
                     if len(results) >= limit:
                         break
 
@@ -276,14 +280,16 @@ class PropertyExplainer:
         neighbors = []
         for ni in neighbor_idx:
             row = self.raw_property_data.iloc[ni]
-            neighbors.append(Neighbor(
-                bfe_number=int(self.bfe_numbers[ni]),
-                address=str(self.addresses[ni]),
-                sales_price=_safe_int(row.get("sales_price")),
-                trade_date=_safe_str(row.get("trade_date")),
-                adjusted_price_2022=_safe_int(row.get("price_2022")),
-                sqm_price_2022=_safe_float(row.get("square_meter_price_2022")),
-            ))
+            neighbors.append(
+                Neighbor(
+                    bfe_number=int(self.bfe_numbers[ni]),
+                    address=str(self.addresses[ni]),
+                    sales_price=_safe_int(row.get("sales_price")),
+                    trade_date=_safe_str(row.get("trade_date")),
+                    adjusted_price_2022=_safe_int(row.get("price_2022")),
+                    sqm_price_2022=_safe_float(row.get("square_meter_price_2022")),
+                )
+            )
 
         # --- Base price: weighted avg of sold neighbours' sales sqm prices ---
         neighbor_sales_log = self.log_sales_sqm[sold_nn_local]
@@ -302,9 +308,7 @@ class PropertyExplainer:
         X_neighbors = self.X_all[neighbor_idx]
         diff_full = self.X_all[idx][None, :] - X_neighbors
         corrections_full = diff_full @ self.beta
-        weighted_correction = float(
-            np.average(corrections_full, weights=self.weights)
-        )
+        weighted_correction = float(np.average(corrections_full, weights=self.weights))
         predicted_log_sqm = base_log_price + weighted_correction
         predicted_sqm_dkk = float(np.exp(predicted_log_sqm))
 
@@ -326,9 +330,7 @@ class PropertyExplainer:
 
         # --- Compute valuations ---
         reconstructed_value = int(round(predicted_sqm_dkk * unit_area))
-        difference_pct = (
-            (reconstructed_value - official_value) / official_value * 100
-        )
+        difference_pct = (reconstructed_value - official_value) / official_value * 100
 
         return ExplanationResponse(
             bfe_number=bfe_number,
@@ -372,7 +374,9 @@ class PropertyExplainer:
             elif fname in FEATURE_GROUPS:
                 # Group derived features
                 group_name = FEATURE_GROUPS[fname]
-                collapsed[group_name] = collapsed.get(group_name, 0.0) + dkk_contributions[i]
+                collapsed[group_name] = (
+                    collapsed.get(group_name, 0.0) + dkk_contributions[i]
+                )
                 if group_name not in feature_values:
                     feature_values[group_name] = self._get_group_value(idx, group_name)
             else:

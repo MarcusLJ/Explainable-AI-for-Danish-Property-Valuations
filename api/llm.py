@@ -141,45 +141,79 @@ Feature Dictionary:
 -	Heritage Preservation Status: the status for preservation. The categories include 0, 1, 2, and 3, where 0 means there is no preservation status. 1 2, and 3 means there is some preservation or conservation status connected to the property. 
 """
 
+
 def _build_user_prompt(data: ExplanationResponse) -> str:
+    total_correction = data.reconstructed_sqm_price - data.neighbor_base_price_sqm
+
     lines = [
-        f"Property: {data.address} (BFE {data.bfe_number})",
-        f"Residential area: {data.unit_area_residential} m²",
+        "=== PROPERTY IDENTIFICATION ===",
+        f"Address: {data.address}",
+        f"BFE number: {data.bfe_number}",
+        f"Residential area: {data.unit_area_residential} m2",
         "",
-        "=== Valuations ===",
-        f"Official 2022 valuation: {data.official_valuation_2022:,} DKK "
-        f"({data.official_sqm_price:,.0f} DKK/m²)",
-        f"Reconstructed valuation: {data.reconstructed_valuation:,} DKK "
-        f"({data.reconstructed_sqm_price:,.0f} DKK/m²)",
+        "=== VALUATION COMPARISON ===",
+        f"Official 2022 valuation (Vurderingsstyrelsen): "
+        f"{data.official_valuation_2022:,} DKK "
+        f"({data.official_sqm_price:,.0f} DKK/m2)",
+        f"Reconstructed valuation (this model): "
+        f"{data.reconstructed_valuation:,} DKK "
+        f"({data.reconstructed_sqm_price:,.0f} DKK/m2)",
         f"Difference: {data.difference_pct:+.2f}%",
-        f"Neighbour base price: {data.neighbor_base_price_sqm:,.0f} DKK/m²",
+        f"Neighbour base price (avg of 10 nearest sales): "
+        f"{data.neighbor_base_price_sqm:,.0f} DKK/m2",
+        f"Total hedonic correction: {total_correction:+,.0f} DKK/m2",
         "",
-        "=== Feature Contributions to Price (DKK/m²) ===",
+        "=== FEATURE CONTRIBUTIONS (sorted by absolute magnitude) ===",
+        "Each entry shows: Feature (property value): contribution in DKK/m2.",
+        "Positive = pushes price UP vs comparison properties. "
+        "Negative = pushes price DOWN vs comparison properties.",
+        "",
     ]
 
-    for c in data.contributions:
+    for rank, c in enumerate(data.contributions, 1):
         val = f" ({c.value})" if c.value else ""
         sign = "+" if c.contribution_dkk >= 0 else ""
-        lines.append(f"  {c.feature}{val}: {sign}{c.contribution_dkk:,.0f} DKK/m²")
+        lines.append(
+            f"  {rank}. {c.feature}{val}: {sign}{c.contribution_dkk:,.0f} DKK/m2"
+        )
 
     lines.append("")
-    lines.append("=== 10 Comparison Properties ===")
+    lines.append("=== 10 COMPARISON PROPERTIES (nearest sold condominiums) ===")
+    sqm_prices = []
     for i, n in enumerate(data.neighbors, 1):
         if n.adjusted_price_2022:
-            sqm = f" ({n.sqm_price_2022:,.0f} DKK/m²)" if n.sqm_price_2022 else ""
+            sqm = f" ({n.sqm_price_2022:,.0f} DKK/m2)" if n.sqm_price_2022 else ""
             price = f"{n.adjusted_price_2022:,} DKK{sqm}"
+            if n.sqm_price_2022:
+                sqm_prices.append(n.sqm_price_2022)
         else:
-            price = "No sale"
+            price = "No sale recorded"
         lines.append(f"  {i}. {n.address} — Adj. 2022 price: {price}")
+
+    if sqm_prices:
+        lines.append(
+            f"  Price range: {min(sqm_prices):,.0f} - {max(sqm_prices):,.0f} DKK/m2"
+        )
 
     # Key property details from the raw data dict
     key_fields = [
-        "Construction Year", "Energy Label", "Floor", "Number of Rooms",
-        "Number of Bathrooms", "Balcony Area (m²)", "Has Elevator",
-        "Heating Installation", "Exterior Wall Material", "Roofing Material",
-        "Distance to Metro (m)", "Distance to Train Station (m)",
-        "Distance to Bus Stop (m)", "Distance to Coastline (m)",
-        "Distance to Forest (m)", "Municipality Code", "City",
+        "Construction Year",
+        "Energy Label",
+        "Floor",
+        "Number of Rooms",
+        "Number of Bathrooms",
+        "Balcony Area (m²)",
+        "Has Elevator",
+        "Heating Installation",
+        "Exterior Wall Material",
+        "Roofing Material",
+        "Distance to Metro (m)",
+        "Distance to Train Station (m)",
+        "Distance to Bus Stop (m)",
+        "Distance to Coastline (m)",
+        "Distance to Forest (m)",
+        "Municipality Code",
+        "City",
     ]
     details = []
     for field in key_fields:
@@ -189,8 +223,16 @@ def _build_user_prompt(data: ExplanationResponse) -> str:
 
     if details:
         lines.append("")
-        lines.append("=== Key Property Details ===")
+        lines.append("=== KEY PROPERTY DETAILS ===")
         lines.extend(details)
+
+    lines.append("")
+    lines.append(
+        "=== INSTRUCTIONS ===\n"
+        "Translate the above data into a plain-language explanation following "
+        "the four-section structure specified in your system instructions. "
+        "Only reference numbers and facts present in this data."
+    )
 
     return "\n".join(lines)
 
@@ -212,8 +254,8 @@ async def stream_narrative(data: ExplanationResponse) -> AsyncGenerator[str, Non
         contents=user_prompt,
         config=genai.types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
-            temperature=0.7,
-            max_output_tokens=4096,
+            temperature=0.3,
+            max_output_tokens=2048,
         ),
     )
     async for chunk in response:
