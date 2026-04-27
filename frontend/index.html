@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Property Valuation Explainer</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f5f7fa;
+      color: #1a1a2e;
+      padding: 2rem;
+    }
+    .container { max-width: 1000px; margin: 0 auto; }
+    h1 { font-size: 1.6rem; margin-bottom: 0.3rem; }
+    .subtitle { color: #666; margin-bottom: 1.5rem; font-size: 0.95rem; }
+
+    /* Search */
+    .search-bar { display: flex; gap: 0.75rem; margin-bottom: 0.5rem; position: relative; }
+    .search-bar input {
+      flex: 1; padding: 0.7rem 1rem; font-size: 1rem;
+      border: 2px solid #ddd; border-radius: 8px; outline: none;
+      transition: border-color 0.2s;
+    }
+    .search-bar input:focus { border-color: #4361ee; }
+    .search-bar button {
+      padding: 0.7rem 1.5rem; font-size: 1rem; background: #4361ee;
+      color: #fff; border: none; border-radius: 8px; cursor: pointer;
+      transition: background 0.2s;
+    }
+    .search-bar button:hover { background: #3a56d4; }
+    .search-bar button:disabled { background: #aaa; cursor: not-allowed; }
+
+    /* Autocomplete dropdown */
+    .autocomplete {
+      position: absolute; top: 100%; left: 0; right: 80px;
+      background: #fff; border: 1px solid #ddd; border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1); z-index: 10;
+      max-height: 260px; overflow-y: auto; display: none;
+    }
+    .autocomplete .item {
+      padding: 0.6rem 1rem; cursor: pointer; border-bottom: 1px solid #f0f0f0;
+      font-size: 0.9rem;
+    }
+    .autocomplete .item:last-child { border-bottom: none; }
+    .autocomplete .item:hover { background: #f0f4ff; }
+    .autocomplete .item .bfe { font-weight: 600; color: #4361ee; }
+    .autocomplete .item .addr { color: #666; margin-left: 0.5rem; }
+
+    /* Property address header */
+    .property-header {
+      background: #fff; border-radius: 10px; padding: 1rem 1.2rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 1rem;
+    }
+    .property-header .address { font-size: 1.2rem; font-weight: 600; }
+    .property-header .bfe { color: #888; font-size: 0.85rem; margin-top: 0.2rem; }
+
+    /* Cards */
+    .summary-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 1rem; margin-bottom: 1rem;
+    }
+    .card {
+      background: #fff; border-radius: 10px; padding: 1.2rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+    }
+    .card .label {
+      font-size: 0.8rem; color: #888; text-transform: uppercase;
+      letter-spacing: 0.03em; margin-bottom: 0.3rem;
+    }
+    .card .value { font-size: 1.4rem; font-weight: 700; }
+    .card .value.positive { color: #2d9c4a; }
+    .card .value.negative { color: #d64545; }
+
+    /* Toggle bar */
+    .toggle-bar {
+      display: flex; gap: 0; margin-bottom: 1rem;
+      background: #e8ecf1; border-radius: 8px; padding: 3px;
+      width: fit-content;
+    }
+    .toggle-btn {
+      padding: 0.5rem 1.2rem; font-size: 0.9rem; border: none;
+      border-radius: 6px; cursor: pointer; background: transparent;
+      color: #666; transition: all 0.2s; font-weight: 500;
+    }
+    .toggle-btn.active { background: #fff; color: #1a1a2e; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+
+    /* Chart / content area */
+    .content-section {
+      background: #fff; border-radius: 10px; padding: 1.5rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 1.5rem;
+    }
+    .content-section h2 { font-size: 1.1rem; margin-bottom: 1rem; }
+    .chart-wrapper { position: relative; width: 100%; }
+
+    /* Variables table */
+    .variables-table { width: 100%; border-collapse: collapse; }
+    .variables-table th {
+      text-align: left; padding: 0.5rem 0.75rem; background: #f8f9fb;
+      border-bottom: 2px solid #e8ecf1; font-size: 0.8rem; color: #888;
+      text-transform: uppercase; letter-spacing: 0.03em;
+    }
+    .variables-table td {
+      padding: 0.5rem 0.75rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem;
+    }
+    .variables-table tr:hover { background: #f8f9fb; }
+
+    /* Neighbors section */
+    .neighbors-section {
+      background: #fff; border-radius: 10px; padding: 1.5rem;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 1.5rem;
+    }
+    .neighbors-section h2 { font-size: 1.1rem; margin-bottom: 1rem; }
+    .neighbor-list { display: flex; flex-direction: column; gap: 0.4rem; }
+    .neighbor-item {
+      display: flex; align-items: center; gap: 0.75rem;
+      padding: 0.6rem 0.75rem; border-radius: 6px; cursor: pointer;
+      transition: background 0.15s; border: 1px solid #f0f0f0;
+    }
+    .neighbor-item:hover { background: #f0f4ff; border-color: #c5d0f0; }
+    .neighbor-item .rank {
+      width: 24px; height: 24px; border-radius: 50%; background: #e8ecf1;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.75rem; font-weight: 600; color: #666; flex-shrink: 0;
+    }
+    .neighbor-item .self-tag {
+      font-size: 0.7rem; background: #4361ee; color: #fff; padding: 1px 6px;
+      border-radius: 4px; margin-left: auto; flex-shrink: 0;
+    }
+    .neighbor-item .n-info { flex: 1; min-width: 0; }
+    .neighbor-item .n-addr { font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .neighbor-item .n-bfe { font-size: 0.8rem; color: #888; }
+    .neighbor-item .n-prices { text-align: right; flex-shrink: 0; font-size: 0.8rem; color: #555; }
+    .neighbor-item .n-prices .n-total { font-weight: 600; }
+    .neighbor-item .n-no-sale { color: #bbb; font-style: italic; font-size: 0.8rem; }
+
+    /* AI narrative */
+    .ai-narrative { line-height: 1.75; font-size: 1rem; color: #333; }
+    .ai-narrative p { margin-bottom: 1rem; }
+    .ai-placeholder { color: #999; font-style: italic; }
+    .ai-loading { color: #888; font-style: italic; }
+    .ai-loading::after {
+      content: ''; display: inline-block; animation: dots 1.4s steps(3, end) infinite;
+    }
+    @keyframes dots {
+      0% { content: ''; } 33% { content: '.'; } 66% { content: '..'; } 100% { content: '...'; }
+    }
+    .generate-btn {
+      margin-top: 1rem; padding: 0.6rem 1.4rem; font-size: 0.95rem;
+      background: #4361ee; color: #fff; border: none; border-radius: 8px;
+      cursor: pointer; transition: background 0.2s;
+    }
+    .generate-btn:hover { background: #3a56d4; }
+    .generate-btn:disabled { background: #aaa; cursor: not-allowed; }
+
+    /* Message / empty state */
+    .message { text-align: center; padding: 3rem; color: #888; font-size: 1.1rem; }
+    .error { color: #d64545; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Property Valuation Explainer</h1>
+    <p class="subtitle">
+      Reconstructed hybrid model (comparable sales + hedonic regression) for Danish condominiums
+    </p>
+
+    <div class="search-bar">
+      <input type="text" id="search-input"
+        placeholder="Enter BFE number or address (e.g. 271040 or Skovvejen)"
+        autocomplete="off" />
+      <button id="search-btn" onclick="lookup()">Explain</button>
+      <div class="autocomplete" id="autocomplete"></div>
+    </div>
+
+    <div id="results" style="display:none;">
+      <div class="property-header" id="property-header"></div>
+      <div class="summary-grid" id="summary-grid"></div>
+
+      <div class="toggle-bar">
+        <button class="toggle-btn active" id="btn-explanation" onclick="setView('explanation')">Explanation</button>
+        <button class="toggle-btn" id="btn-ai" onclick="setView('ai')">AI Summary</button>
+        <button class="toggle-btn" id="btn-variables" onclick="setView('variables')">All Variables</button>
+      </div>
+
+      <div class="content-section" id="explanation-view">
+        <h2>Feature Contributions to Square Meter Price (DKK/m&sup2;)</h2>
+        <div class="chart-wrapper">
+          <canvas id="contrib-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="content-section" id="ai-view" style="display:none;">
+        <h2>AI-Generated Explanation</h2>
+        <div id="ai-content" class="ai-narrative">
+          <p class="ai-placeholder">Click the button below to generate a plain-language explanation of this valuation.</p>
+        </div>
+        <button class="generate-btn" id="ai-generate-btn" onclick="generateNarrative()">Generate Explanation</button>
+      </div>
+
+      <div class="content-section" id="variables-view" style="display:none;">
+        <h2>Property Variables</h2>
+        <table class="variables-table" id="variables-table"></table>
+      </div>
+
+      <div class="neighbors-section" id="neighbors-section">
+        <h2>10 Comparison Properties</h2>
+        <div class="neighbor-list" id="neighbor-list"></div>
+      </div>
+    </div>
+
+    <div id="placeholder" class="message">
+      Enter a BFE number or address to see the valuation explanation.
+    </div>
+  </div>
+
+  <script>
+    let chart = null;
+    let currentData = null;
+    let searchTimeout = null;
+
+    const input = document.getElementById('search-input');
+    const acBox = document.getElementById('autocomplete');
+
+    // --- Autocomplete ---
+    input.addEventListener('input', () => {
+      clearTimeout(searchTimeout);
+      const q = input.value.trim();
+      if (q.length < 2) { acBox.style.display = 'none'; return; }
+      searchTimeout = setTimeout(() => doSearch(q), 250);
+    });
+
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { acBox.style.display = 'none'; lookup(); }
+      if (e.key === 'Escape') acBox.style.display = 'none';
+    });
+
+    document.addEventListener('click', e => {
+      if (!acBox.contains(e.target) && e.target !== input) acBox.style.display = 'none';
+    });
+
+    async function doSearch(q) {
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=8`);
+        const data = await res.json();
+        if (data.results.length === 0) { acBox.style.display = 'none'; return; }
+        acBox.innerHTML = data.results.map(r =>
+          `<div class="item" onclick="selectResult(${r.bfe_number})">
+            <span class="bfe">${r.bfe_number}</span>
+            <span class="addr">${r.address}</span>
+          </div>`
+        ).join('');
+        acBox.style.display = 'block';
+      } catch (e) {
+        acBox.style.display = 'none';
+      }
+    }
+
+    function selectResult(bfe) {
+      input.value = bfe;
+      acBox.style.display = 'none';
+      lookup();
+    }
+
+    // --- Lookup ---
+    async function lookup() {
+      let q = input.value.trim();
+      if (!q) return;
+
+      const btn = document.getElementById('search-btn');
+      btn.disabled = true;
+      btn.textContent = 'Loading...';
+      document.getElementById('placeholder').style.display = 'none';
+      document.getElementById('results').style.display = 'none';
+
+      try {
+        let bfe = q;
+        // If not a number, search for the address first
+        if (!/^\d+$/.test(q)) {
+          const searchRes = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=1`);
+          const searchData = await searchRes.json();
+          if (searchData.results.length === 0) throw new Error(`No property found for "${q}"`);
+          bfe = searchData.results[0].bfe_number;
+          input.value = bfe;
+        }
+
+        const res = await fetch(`/api/explain/${bfe}`);
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        currentData = await res.json();
+        render(currentData);
+      } catch (err) {
+        document.getElementById('placeholder').innerHTML =
+          `<span class="error">${err.message}</span>`;
+        document.getElementById('placeholder').style.display = 'block';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Explain';
+      }
+    }
+
+    // --- View toggle ---
+    function setView(view) {
+      ['explanation', 'ai', 'variables'].forEach(v => {
+        document.getElementById('btn-' + v).classList.toggle('active', view === v);
+        document.getElementById(v + '-view').style.display = view === v ? '' : 'none';
+      });
+    }
+
+    // --- AI narrative ---
+    let narrativeCache = {};
+
+    async function generateNarrative() {
+      if (!currentData) return;
+      const bfe = currentData.bfe_number;
+
+      if (narrativeCache[bfe]) {
+        document.getElementById('ai-content').innerHTML = formatNarrative(narrativeCache[bfe]);
+        return;
+      }
+
+      const contentDiv = document.getElementById('ai-content');
+      const btn = document.getElementById('ai-generate-btn');
+      contentDiv.innerHTML = '<p class="ai-loading">Generating explanation</p>';
+      btn.disabled = true;
+
+      try {
+        const res = await fetch('/api/explain/' + bfe + '/narrative');
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: 'HTTP ' + res.status }));
+          throw new Error(err.detail || 'HTTP ' + res.status);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let fullText = '';
+        contentDiv.innerHTML = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          fullText += decoder.decode(value, { stream: true });
+          contentDiv.innerHTML = formatNarrative(fullText);
+        }
+
+        narrativeCache[bfe] = fullText;
+      } catch (err) {
+        contentDiv.innerHTML = '<p class="error">' + err.message + '</p>';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function formatNarrative(text) {
+      return text.split('\n\n').filter(p => p.trim()).map(p =>
+        '<p>' + p.replace(/\n/g, '<br>') + '</p>'
+      ).join('');
+    }
+
+    // --- Formatting ---
+    function formatDKK(n) {
+      return new Intl.NumberFormat('da-DK', { style: 'currency', currency: 'DKK', maximumFractionDigits: 0 }).format(n);
+    }
+
+    // --- Render ---
+    function render(data) {
+      // Reset AI view for new property
+      document.getElementById('ai-content').innerHTML =
+        '<p class="ai-placeholder">Click the button below to generate a plain-language explanation of this valuation.</p>';
+      document.getElementById('ai-generate-btn').disabled = false;
+
+      // Property header
+      document.getElementById('property-header').innerHTML = `
+        <div class="address">${data.address || 'Address not available'}</div>
+        <div class="bfe">BFE ${data.bfe_number}</div>
+      `;
+
+      // Summary cards
+      const diffClass = data.difference_pct >= 0 ? 'positive' : 'negative';
+      const diffSign = data.difference_pct >= 0 ? '+' : '';
+
+      document.getElementById('summary-grid').innerHTML = `
+        <div class="card">
+          <div class="label">Official Valuation 2022</div>
+          <div class="value">${formatDKK(data.official_valuation_2022)}</div>
+        </div>
+        <div class="card">
+          <div class="label">Reconstructed Valuation</div>
+          <div class="value">${formatDKK(data.reconstructed_valuation)}</div>
+        </div>
+        <div class="card">
+          <div class="label">Difference</div>
+          <div class="value ${diffClass}">${diffSign}${data.difference_pct.toFixed(2)}%</div>
+        </div>
+        <div class="card">
+          <div class="label">Residential Area</div>
+          <div class="value">${data.unit_area_residential} m&sup2;</div>
+        </div>
+        <div class="card">
+          <div class="label">Neighbour Base Price</div>
+          <div class="value">${formatDKK(data.neighbor_base_price_sqm)}/m&sup2;</div>
+        </div>
+        <div class="card">
+          <div class="label">Predicted Price</div>
+          <div class="value">${formatDKK(data.reconstructed_sqm_price)}/m&sup2;</div>
+        </div>
+      `;
+
+      // --- Explanation chart ---
+      const contribs = data.contributions.filter(c => Math.abs(c.contribution_dkk) >= 1);
+      const top = contribs.slice(0, 25);
+      top.reverse();
+
+      const labels = top.map(c => {
+        const val = c.value ? ` (${c.value})` : '';
+        return `${c.feature}${val}`;
+      });
+      const values = top.map(c => c.contribution_dkk);
+      const colors = values.map(v => v >= 0 ? 'rgba(45,156,74,0.8)' : 'rgba(214,69,69,0.8)');
+
+      if (chart) chart.destroy();
+      const canvas = document.getElementById('contrib-chart');
+      canvas.parentElement.style.height = `${Math.max(400, top.length * 28)}px`;
+      canvas.style.height = '100%';
+
+      chart = new Chart(canvas, {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [{ data: values, backgroundColor: colors, borderRadius: 3, barThickness: 18 }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: ctx => {
+                  const v = ctx.raw;
+                  const sign = v >= 0 ? '+' : '';
+                  return `${sign}${v.toFixed(0)} DKK/m\u00b2`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: { title: { display: true, text: 'DKK/m\u00b2' }, grid: { color: '#eee' } },
+            y: { ticks: { font: { size: 11 } }, grid: { display: false } }
+          }
+        }
+      });
+
+      // --- Variables table ---
+      const propData = data.property_data;
+      const rows = Object.entries(propData)
+        .filter(([k, v]) => v !== '')
+        .map(([k, v]) => `<tr><td><strong>${k}</strong></td><td>${v}</td></tr>`)
+        .join('');
+      document.getElementById('variables-table').innerHTML =
+        `<thead><tr><th>Variable</th><th>Value</th></tr></thead><tbody>${rows}</tbody>`;
+
+      // --- Neighbors ---
+      const neighborHtml = data.neighbors.map((n, i) => {
+        const isSelf = n.bfe_number === data.bfe_number;
+        let priceHtml = '';
+        if (n.adjusted_price_2022) {
+          const saleLine = n.sales_price
+            ? `<div>Sold: ${formatDKK(n.sales_price)}${n.trade_date ? ' — ' + n.trade_date : ''}</div>`
+            : '';
+          priceHtml = `<div class="n-prices">
+            ${saleLine}
+            <div class="n-total">Adj. 01-01-2022: ${formatDKK(n.adjusted_price_2022)}${n.sqm_price_2022 ? ' (' + formatDKK(n.sqm_price_2022) + '/m\u00b2)' : ''}</div>
+          </div>`;
+        } else {
+          priceHtml = '<div class="n-no-sale">No sale</div>';
+        }
+        return `
+          <div class="neighbor-item" onclick="loadNeighbor(${n.bfe_number})">
+            <div class="rank">${i + 1}</div>
+            <div class="n-info">
+              <div class="n-addr">${n.address || 'No address'}</div>
+              <div class="n-bfe">BFE ${n.bfe_number}</div>
+            </div>
+            ${priceHtml}
+            ${isSelf ? '<span class="self-tag">This property</span>' : ''}
+          </div>
+        `;
+      }).join('');
+      document.getElementById('neighbor-list').innerHTML = neighborHtml;
+
+      // Reset to explanation view
+      setView('explanation');
+      document.getElementById('results').style.display = 'block';
+    }
+
+    function loadNeighbor(bfe) {
+      input.value = bfe;
+      lookup();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  </script>
+</body>
+</html>
