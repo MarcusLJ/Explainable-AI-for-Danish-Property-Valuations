@@ -1,4 +1,4 @@
-# Master Thesis — Explainable AI for Danish Property Valuations
+# Master Thesis - Explainable AI for Danish Property Valuations
 
 This repository accompanies a master thesis at Copenhagen Business School. It reconstructs the hybrid hedonic / comparable-sales model that Vurderingsstyrelsen uses to produce preliminary property valuations for Danish condominiums, and pairs the reconstruction with a web-based explanation interface that combines visual feature contributions with grounded LLM narratives.
 
@@ -20,9 +20,12 @@ The end product is a working pipeline plus a localhost web application: enter a 
 
 ## Getting the data
 
-The raw data comes from Resights' l database as such please request the data from one of the 2 authers:
+For just starting the localhosted webapplication no addtional data is needed.
+If you want to run the full cleaning pipeline to validate results, the raw data can be provided.
 
-- **Request the prepared CSVs.** Email `mj@resights.dk` for the four raw CSVs (`condominiums_features.csv`, `condominium_trades.csv`, `poi_features.csv`, `price_index.csv`). Place them in `data/raw_data/`. The trained model (`models/artifacts/hybrid_model.joblib`, ~40 MB) is committed to this repo, so the web application can be started without any additional download.
+The raw data comes from Resights' database as such please request the data from one of the 2 authers:
+
+- **Request the prepared CSVs.** Email `marcussolbakkevej@gmail.dk`|`julie.bach.nielsen@gmail.com` for the four raw CSVs (`condominiums_features.csv`, `condominium_trades.csv`, `poi_features.csv`, `price_index.csv`). Place them in `data/raw_data/`. The trained model (`models/artifacts/hybrid_model.joblib`, ~40 MB) is committed to this repo, so the web application can be started without any additional download.
 
 ---
 
@@ -47,7 +50,7 @@ python data/data_processing/compute_area_prices.py
 python models/hybrid_model.py
 ```
 
-running the cleaning pipline is **optional for most readers** — the artifact at `models/artifacts/hybrid_model.joblib` is already committed and the API loads it directly. Re-train only if you want to validate the reconstruction or regenerate the artifact from a refreshed dataset.
+running the cleaning pipline is **optional for most readers** - the artifact at `models/artifacts/hybrid_model.joblib` is already committed and the API loads it directly. Re-train only if you want to validate the reconstruction or regenerate the artifact from a refreshed dataset.
 
 ---
 
@@ -76,7 +79,7 @@ Beyond the deployed pipeline, the repository contains the following scripts and 
 - [scripts/evaluate_models.py](scripts/evaluate_models.py) — 5-fold cross-validation comparison of the hybrid reconstruction against three baselines (OLS-with-anchors, KNN, Random Forest). Targets the realised square-meter sale price (`square_meter_price_2022`) on sold properties only. Writes per-model fold metrics, prediction CSVs, and scatter / residual plots to `models/artifacts/eval/`. Use the `--smoke` flag for a fast 2-fold sanity check with a 20-tree forest.
 - [data/data_processing/data_exploration.ipynb](data/data_processing/data_exploration.ipynb) — exploratory analysis of the raw condominium extract: shape, missingness, outlier flags. Underpins the cleaning rules implemented in `clean_condominiums.py`.
 - [data/data_exploration/evaluation_explanations.ipynb](data/data_exploration/evaluation_explanations.ipynb) — analysis of the cases where the reconstructed valuation diverges most from the official one; informs the discussion of error modes in the thesis.
-- [models/Prompts_for_LLM.md](models/Prompts_for_LLM.md) — the four iterated system prompts evaluated in the prompt-design study (Section 4.4.4 of the thesis), captured as Markdown so they can be copied verbatim into `api/llm.py`.
+- [models/Prompts_for_LLM.md](models/Prompts_for_LLM.md) — the four iterated system prompts evaluated in the prompt-design study, captured as Markdown so they can be copied verbatim into `api/llm.py`.
 
 
 ---
