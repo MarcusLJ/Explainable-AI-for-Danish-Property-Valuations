@@ -2,12 +2,10 @@
 compute_poi_distances.py
 ------------------------
 For each condominium (BFE) in condominiums_features.csv, compute the distance
-in metres to the closest POI of every type in poi_features.csv, and record
-the name of that nearest POI.
+in metres to the closest POI of every type in poi_features.csv.
 
-Output columns (126 total, 2 per POI type):
+Output columns (1 per POI type):
   dist_<type>_m       – great-circle distance in metres (float32)
-  nearest_<type>_name – poi_name of the closest POI of that type (str)
 
 Usage:
   python compute_poi_distances.py
@@ -100,9 +98,9 @@ def compute_poi_distances() -> None:
     print(f"\nLoading POIs from {POI_PATH} …", flush=True)
     pois = pd.read_csv(
         POI_PATH,
+        usecols=["poi_type", "lat", "lon"],
         dtype={
             "poi_type": "category",
-            "poi_name": str,
             "lat": np.float64,
             "lon": np.float64,
         },
@@ -119,7 +117,6 @@ def compute_poi_distances() -> None:
 
     # Pre-allocate result arrays (avoids per-iteration allocation overhead)
     dist_arrays: dict[str, np.ndarray] = {}
-    name_arrays: dict[str, np.ndarray] = {}
 
     for i, poi_type in enumerate(poi_types, start=1):
         safe = sanitize(poi_type)
@@ -138,16 +135,12 @@ def compute_poi_distances() -> None:
         tree = BallTree(poi_rad, metric="haversine")
 
         # Query: k=1 nearest neighbour for every condominium
-        dist_rad, idx = tree.query(condo_rad, k=1)
+        dist_rad, _ = tree.query(condo_rad, k=1)
 
         # Convert radians → metres; flatten from (n,1) to (n,)
-        dist_m = (dist_rad[:, 0] * EARTH_RADIUS_M).astype(np.float32)
-
-        # Look up the POI name via positional index into the filtered subset
-        names = subset_poi["poi_name"].iloc[idx[:, 0]].values
-
-        dist_arrays[f"dist_{safe}_m"] = dist_m
-        name_arrays[f"nearest_{safe}_name"] = names
+        dist_arrays[f"dist_{safe}_m"] = (dist_rad[:, 0] * EARTH_RADIUS_M).astype(
+            np.float32
+        )
 
         elapsed = time.perf_counter() - t_type
         print(f"done  ({elapsed:.1f}s)", flush=True)
@@ -157,12 +150,11 @@ def compute_poi_distances() -> None:
     # ------------------------------------------------------------------
     print(f"\n{'─' * 60}\nAssembling output DataFrame …", flush=True)
 
-    # Build ordered dict: bfe_number, then for each type: dist col, name col
+    # Build ordered dict: bfe_number, then dist col per type
     result_data: dict[str, np.ndarray] = {"bfe_number": condos["bfe_number"].values}
     for poi_type in poi_types:
         safe = sanitize(poi_type)
         result_data[f"dist_{safe}_m"] = dist_arrays[f"dist_{safe}_m"]
-        result_data[f"nearest_{safe}_name"] = name_arrays[f"nearest_{safe}_name"]
 
     out = pd.DataFrame(result_data)
     out.to_csv(OUT_PATH, index=False)

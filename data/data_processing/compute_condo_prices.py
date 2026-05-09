@@ -42,7 +42,6 @@ def adjust_condo_prices():
     condo_trade = pd.read_csv(INPUT_TRADES)
 
     condo_trade["trade_date"] = pd.to_datetime(condo_trade["trade_date"])
-    condo_trade["title"] = condo_trade["title"].astype(str)
 
     condo_trade = condo_trade[
         (condo_trade["trade_date"] >= "2016-01-01")

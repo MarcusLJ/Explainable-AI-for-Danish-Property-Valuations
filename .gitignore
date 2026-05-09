@@ -1,3 +1,17 @@
-# Raw data files — download via: python scripts/download_raw_data.py
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Raw and processed data — request from mj@resights.dk and place into data/raw_data/
 data/raw_data/*.csv
 data/raw_data/.last_downloaded
+data/processed_data/
+
+# Regeneratable evaluation outputs (predictions and metrics CSVs)
+models/artifacts/eval/predictions_*.csv
+models/artifacts/eval/metrics.csv
+models/artifacts/eval/valuation_bonus/predictions_*.csv
+models/artifacts/eval/valuation_bonus/metrics.csv
+
+# OS noise
+.DS_Store
