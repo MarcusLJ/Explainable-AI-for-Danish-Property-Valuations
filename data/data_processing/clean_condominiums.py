@@ -51,50 +51,7 @@ df = pd.read_csv(CONDO_PATH, low_memory=False)
 print(f"  Loaded: {df.shape[0]:,} rows × {df.shape[1]} cols")
 
 # ---------------------------------------------------------------------------
-# 2. Drop columns
-# ---------------------------------------------------------------------------
-COLS_TO_DROP = [
-    "building_damage_insurance",
-    "on_maritime_territory",
-    "facilities_toilet",
-    "facilities_shower",
-    "rental_status",
-    "prop_level_valuation_year",
-    "prop_level_property_value",
-    "prop_level_land_value",
-    "valuation_area_valued",
-    "valuation_legal_category",
-    "plan_zone",
-    "plan_zone_status",
-    "plan_type",
-    "plan_status",
-    "plan_max_environment_class",
-    "plan_min_environment_class",
-    # ESG category columns (redundant with scores, which are retained)
-    "esg_cloudburst_category",
-    "esg_coastal_erosion_category",
-    "esg_coastal_erosion_score",
-    "esg_groundwater_category",
-    "esg_searise_category",
-    "esg_waterways_category",
-    # Near or all-zero columns confirmed by post-cleaning analysis
-    "land_area",
-    "beach_protection_area",
-    "forest_reserve_area",
-    "street_area",
-    "area_total_floor",
-    "area_unused_attic",
-    "area_utilized_attic",
-    "area_basement",
-    "area_building_total",
-    "area_building_residential",
-    "area_building_commercial",
-]
-df = df.drop(columns=COLS_TO_DROP)
-print(f"\nAfter dropping {len(COLS_TO_DROP)} columns: {df.shape[1]} cols remaining")
-
-# ---------------------------------------------------------------------------
-# 3. Row-level filters
+# 2. Row-level filters
 # ---------------------------------------------------------------------------
 n = len(df)
 
@@ -125,7 +82,7 @@ print(f"  Total rows after filtering: {len(df):,}  (removed {n - len(df):,})")
 df = df.reset_index(drop=True)
 
 # ---------------------------------------------------------------------------
-# 4. Column transformations
+# 3. Column transformations
 # ---------------------------------------------------------------------------
 print("\nApplying column transformations …")
 
@@ -257,7 +214,7 @@ df["rebuilding_year"] = df["rebuilding_year"].fillna(0).astype(int)
 print("  Done.")
 
 # ---------------------------------------------------------------------------
-# 5. Join POI distances
+# 4. Join POI distances
 # ---------------------------------------------------------------------------
 print("\nJoining POI distance columns …", flush=True)
 poi = pd.read_csv(POI_DIST_PATH, usecols=POI_COLS, dtype={"bfe_number": "int64"})
@@ -274,7 +231,7 @@ if matched < before_join:
     print("        Run compute_poi_distances.py on the full dataset to populate these.")
 
 # ---------------------------------------------------------------------------
-# 6. Save
+# 5. Save
 # ---------------------------------------------------------------------------
 df.to_csv(OUT_PATH, index=False)
 elapsed = time.perf_counter() - t0
