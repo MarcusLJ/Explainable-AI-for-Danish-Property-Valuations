@@ -15,3 +15,4 @@ models/artifacts/eval/valuation_bonus/metrics.csv
 
 # OS noise
 .DS_Store
+models/artifacts/hybrid_model_sfe.joblib

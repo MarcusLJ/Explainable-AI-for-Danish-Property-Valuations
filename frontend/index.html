@@ -48,6 +48,17 @@
     .autocomplete .item:hover { background: #f0f4ff; }
     .autocomplete .item .bfe { font-weight: 600; color: #4361ee; }
     .autocomplete .item .addr { color: #666; margin-left: 0.5rem; }
+    .autocomplete .item .ptype {
+      float: right; font-size: 0.75rem; padding: 0.1rem 0.5rem; border-radius: 10px;
+      background: #f0f4ff; color: #4361ee; margin-left: 0.5rem;
+    }
+    .autocomplete .item .ptype.sfe { background: #fff4e6; color: #c97e1d; }
+    .property-header .ptype {
+      display: inline-block; font-size: 0.75rem; padding: 0.15rem 0.55rem;
+      border-radius: 10px; background: #f0f4ff; color: #4361ee;
+      margin-left: 0.5rem; vertical-align: middle;
+    }
+    .property-header .ptype.sfe { background: #fff4e6; color: #c97e1d; }
 
     /* Property address header */
     .property-header {
@@ -164,7 +175,7 @@
   <div class="container">
     <h1>Property Valuation Explainer</h1>
     <p class="subtitle">
-      Reconstructed hybrid model (comparable sales + hedonic regression) for Danish condominiums
+      Reconstructed hybrid model (comparable sales + hedonic regression) for Danish condominiums and single-family estates
     </p>
 
     <div class="search-bar">
@@ -246,12 +257,15 @@
         const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&limit=8`);
         const data = await res.json();
         if (data.results.length === 0) { acBox.style.display = 'none'; return; }
-        acBox.innerHTML = data.results.map(r =>
-          `<div class="item" onclick="selectResult(${r.bfe_number})">
+        acBox.innerHTML = data.results.map(r => {
+          const ptype = r.property_type || 'condominium';
+          const ptypeLabel = ptype === 'sfe' ? 'SFE' : 'Ejerlejlighed';
+          return `<div class="item" onclick="selectResult(${r.bfe_number})">
             <span class="bfe">${r.bfe_number}</span>
             <span class="addr">${r.address}</span>
-          </div>`
-        ).join('');
+            <span class="ptype ${ptype}">${ptypeLabel}</span>
+          </div>`;
+        }).join('');
         acBox.style.display = 'block';
       } catch (e) {
         acBox.style.display = 'none';
@@ -374,8 +388,10 @@
       document.getElementById('ai-generate-btn').disabled = false;
 
       // Property header
+      const ptype = data.property_type || 'condominium';
+      const ptypeLabel = ptype === 'sfe' ? 'SFE' : 'Ejerlejlighed';
       document.getElementById('property-header').innerHTML = `
-        <div class="address">${data.address || 'Address not available'}</div>
+        <div class="address">${data.address || 'Address not available'}<span class="ptype ${ptype}">${ptypeLabel}</span></div>
         <div class="bfe">BFE ${data.bfe_number}</div>
       `;
 
@@ -397,7 +413,7 @@
           <div class="value ${diffClass}">${diffSign}${data.difference_pct.toFixed(2)}%</div>
         </div>
         <div class="card">
-          <div class="label">Residential Area</div>
+          <div class="label">${data.area_label || 'Residential Area'}</div>
           <div class="value">${data.unit_area_residential} m&sup2;</div>
         </div>
         <div class="card">

@@ -1,8 +1,8 @@
 # Master Thesis - Explainable AI for Danish Property Valuations
 
-This repository accompanies a master thesis at Copenhagen Business School. It reconstructs the hybrid hedonic / comparable-sales model that Vurderingsstyrelsen uses to produce preliminary property valuations for Danish condominiums, and pairs the reconstruction with a web-based explanation interface that combines visual feature contributions with grounded LLM narratives.
+This repository accompanies a master thesis at Copenhagen Business School. It reconstructs the hybrid hedonic / comparable-sales model that Vurderingsstyrelsen uses to produce preliminary property valuations for Danish **condominiums** (ejerlejligheder) and **single-family estates** (SFEs — parcelhuse and rækkehuse, BBR codes 120, 130, 131), and pairs the reconstruction with a web-based explanation interface that combines visual feature contributions with grounded LLM narratives.
 
-The end product is a working pipeline plus a localhost web application: enter a BFE number or address of a Danish condominum built before 2022, see the reconstructed valuation alongside the official one, the per-feature contributions, the ten nearest comparables, and an AI-generated plain-language summary.
+The end product is a working pipeline plus a localhost web application: enter a BFE number or address of any Danish condominium or single-family estate with a 2022 valuation, see the reconstructed valuation alongside the official one, the per-feature contributions, the nearest comparables (10 for condos, 15 for SFEs), and an AI-generated plain-language summary. The API auto-detects the property type from the BFE number — no UI toggle required.
 
 ---
 
@@ -25,32 +25,66 @@ If you want to run the full cleaning pipeline to validate results, the raw data 
 
 The raw data comes from Resights' database as such please request the data from one of the 2 authers:
 
-- **Request the prepared CSVs.** Email `marcussolbakkevej@gmail.dk`|`julie.bach.nielsen@gmail.com` for the four raw CSVs (`condominiums_features.csv`, `condominium_trades.csv`, `poi_features.csv`, `price_index.csv`). Place them in `data/raw_data/`. The trained model (`models/artifacts/hybrid_model.joblib`, ~40 MB) is committed to this repo, so the web application can be started without any additional download.
+- **Request the prepared CSVs.** Email `marcussolbakkevej@gmail.dk`|`julie.bach.nielsen@gmail.com` for the raw CSVs:
+  - `condominiums_features.csv`, `condominium_trades.csv` — condominium pipeline
+  - `sfes_features.csv`, `sfe_rowhouse_trades.csv` — SFE pipeline
+  - `poi_features.csv`, `price_index.csv` — shared between both pipelines
+
+  Place them in `data/raw_data/`. The trained condominium artifact (`models/artifacts/hybrid_model.joblib`, ~40 MB) is committed to this repo, so the web application can be started for condominiums without any additional download. The SFE artifact (`models/artifacts/hybrid_model_sfe.joblib`, ~270 MB) is **not committed** because of GitHub's 100 MB file-size limit — regenerate it locally by running the SFE pipeline below (the API gracefully falls back to condominium-only routing if the SFE artifact is missing).
 
 ---
 
 ## Running the full pipeline
 
-This guides you through how to run the pipline to validate the model agianst the provided data
-```bash
+This guides you through how to run the pipeline to validate the model against the provided data.
 
-# 1.    Distance from each condominium to nearest POI of every type
+### Condominium pipeline
+
+```bash
+# 1. Distance from each condominium to nearest POI of every type
 python data/data_processing/compute_poi_distances.py
 
-# 2.    Drop bad rows, normalise types, join POI distances
+# 2. Drop bad rows, normalise types, join POI distances
 python data/data_processing/clean_condominiums.py
 
-# 3.    Filter sales to 2016–2022 and index to 2022 prices
+# 3. Filter sales to 2016–2022 and index to 2022 prices
 python data/data_processing/compute_condo_prices.py
 
-# 4.    Add weighted neighbour-based area-price feature
+# 4. Add weighted neighbour-based area-price feature (k=10)
 python data/data_processing/compute_area_prices.py
 
-# 5.    Fit the hybrid model and serialise the artifact
+# 5. Fit the condominium hybrid model and serialise the artifact
 python models/hybrid_model.py
 ```
 
-running the cleaning pipline is **optional for most readers** - the artifact at `models/artifacts/hybrid_model.joblib` is already committed and the API loads it directly. Re-train only if you want to validate the reconstruction or regenerate the artifact from a refreshed dataset.
+### SFE pipeline
+
+The SFE chain mirrors the condominium chain with two differences: k=15 neighbours
+(with the user-specified decreasing weights), and the sqm-price denominator is the
+BBR **weighted area** computed during cleaning.
+
+```bash
+# 1. POI distances for SFEs (reuses compute_poi_distances.py with --input/--output)
+python data/data_processing/compute_poi_distances.py \
+    --input  data/raw_data/sfes_features.csv \
+    --output data/processed_data/sfes_poi_distances.csv
+
+# 2. Filter to building_usage ∈ {120 parcelhus, 130 rækkehus, 131 rækkehus},
+#    fix types, join POI distances, compute weighted_area
+python data/data_processing/clean_sfes.py
+
+# 3. Filter sales 2016–2022, index to 2022, sqm = price_2022 / weighted_area,
+#    drop per-municipality MAD outliers from the reference pool
+python data/data_processing/compute_sfe_prices.py
+
+# 4. Add weighted neighbour-based area-price feature (k=15)
+python data/data_processing/compute_area_prices.py --type sfe
+
+# 5. Fit the SFE hybrid model and serialise the artifact
+python models/sfe_hybrid_model.py
+```
+
+Running the cleaning pipeline is **optional for most readers** — both artifacts are committed and the API loads them directly. Re-train only if you want to validate the reconstruction or regenerate the artifact from a refreshed dataset.
 
 ---
 
@@ -62,13 +96,15 @@ The FastAPI app serves both the JSON API and the static frontend.
 uvicorn api.app:app --host 0.0.0.0 --port 8000
 ```
 
-Open `http://localhost:8000/` in a browser. Try a BFE number or address of a condominum known to have a 2022 valuation (e.g. one taken from `data/processed_data/condominiums_clean.csv`) in the search box. The "AI Summary" tab requires `GEMINI_API_KEY` enviorment varriable to be set; the rest of the interface works without it.
+Open `http://localhost:8000/` in a browser. Try a BFE number or address known to have a 2022 valuation (condominium from `data/processed_data/condominiums_clean.csv` or SFE from `data/processed_data/sfes_clean.csv`). The "AI Summary" tab requires the `GEMINI_API_KEY` environment variable to be set; the rest of the interface works without it.
+
+The API auto-detects which model owns a given BFE by checking both loaded artifacts at startup.
 
 API endpoints:
-- `GET /api/health` — model load status.
-- `GET /api/search?q=<prefix>&limit=10` — autocomplete by BFE number or address.
-- `GET /api/explain/{bfe_number}` — full structured explanation (valuations, contributions, neighbours).
-- `GET /api/explain/{bfe_number}/narrative` — streamed plain-text LLM summary.
+- `GET /api/health` — per-property-type counts and overall total.
+- `GET /api/search?q=<prefix>&limit=10` — autocomplete by BFE number or address; results carry `property_type`.
+- `GET /api/explain/{bfe_number}` — full structured explanation (valuations, contributions, neighbours). The response carries `property_type` and `area_label`.
+- `GET /api/explain/{bfe_number}/narrative` — streamed plain-text LLM summary, generated with a property-type-specific system prompt.
 
 ---
 
@@ -99,11 +135,14 @@ Beyond the deployed pipeline, the repository contains the following scripts and 
 │   ├── data_processing/          POI distances, cleaning, price indexing, area prices
 │   └── data_exploration/         Notebooks
 ├── models/
-│   ├── hybrid_model.py           OLS hedonic + comparable-sales fitter
+│   ├── hybrid_model.py           Condominium fitter (k=10, residential-area denominator)
+│   ├── sfe_hybrid_model.py       SFE fitter (k=15, weighted-area denominator, no rerank)
+│   ├── _shared.py                Helpers shared by both models (region map, rerank, hedonic correction)
 │   ├── Prompts_for_LLM.md        LLM prompt iterations
 │   └── artifacts/
-│       ├── hybrid_model.joblib   Committed trained artifact (~40 MB)
-│       └── eval/                 Evaluation plots (regenerated by evaluate_models.py)
+│       ├── hybrid_model.joblib       Condominium artifact (~40 MB)
+│       ├── hybrid_model_sfe.joblib   SFE artifact (gitignored — regenerated locally via the SFE pipeline)
+│       └── eval/                     Evaluation plots (regenerated by evaluate_models.py)
 ├── scripts/
 │   └── evaluate_models.py        Cross-validation benchmarking
 ├── docs/                         Thesis drafts and methodology checklist

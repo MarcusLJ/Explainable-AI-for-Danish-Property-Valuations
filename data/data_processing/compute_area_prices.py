@@ -1,20 +1,29 @@
-#!/usr/bin/env python3
 """
 compute_area_prices.py
 ----------------------
 
-Computes local square meter prices based on adjusted sales prices for 10 closest neighbors, measured using haversine distance.
+Computes local square-meter prices from K nearest sold neighbours
+(haversine BallTree). Used as the `area_square_meter_price_*` feature in the
+hybrid model.
+
+Two property-type modes:
+
+  --type condominium  (default)
+      k=10, weights = [19,17,15,13,11,9,7,5,3,1]
+      input:  data/processed_data/condominiums_with_sales.csv
+      output: data/processed_data/condominiums_with_area_prices.csv
+
+  --type sfe
+      k=15, weights = [12.9, 12.0, 11.1, 10.2, 9.3, 8.4, 7.6, 6.7,
+                        5.8,  4.9,  4.0,  3.1, 2.2, 1.3, 0.4]
+      input:  data/processed_data/sfes_with_sales.csv
+      output: data/processed_data/sfes_with_area_prices.csv
 
 Adds:
     area_square_meter_price_2022
-
-Input:
-    data/processed_data/condominiums_with_sales.csv
-
-Output:
-    data/processed_data/condominiums_with_area_prices.csv
 """
 
+import argparse
 import time
 import numpy as np
 import pandas as pd
@@ -22,16 +31,40 @@ from sklearn.neighbors import BallTree
 
 
 # ---------------------------------------------------------------------
-# Paths
+# Per-type configuration
 # ---------------------------------------------------------------------
 
-INPUT_PATH = "data/processed_data/condominiums_with_sales.csv"
-OUTPUT_PATH = "data/processed_data/condominiums_with_area_prices.csv"
+CONFIGS = {
+    "condominium": {
+        "input": "data/processed_data/condominiums_with_sales.csv",
+        "output": "data/processed_data/condominiums_with_area_prices.csv",
+        "k": 10,
+        "weights": [19, 17, 15, 13, 11, 9, 7, 5, 3, 1],
+    },
+    "sfe": {
+        "input": "data/processed_data/sfes_with_sales.csv",
+        "output": "data/processed_data/sfes_with_area_prices.csv",
+        "k": 15,
+        "weights": [
+            12.9,
+            12.0,
+            11.1,
+            10.2,
+            9.3,
+            8.4,
+            7.6,
+            6.7,
+            5.8,
+            4.9,
+            4.0,
+            3.1,
+            2.2,
+            1.3,
+            0.4,
+        ],
+    },
+}
 
-
-# ---------------------------------------------------------------------
-# Helper function
-# ---------------------------------------------------------------------
 
 def compute_area_prices(
     df,
@@ -39,9 +72,10 @@ def compute_area_prices(
     lat_col="centroid_lat",
     lon_col="centroid_lon",
     k=10,
-    weights=None):
-
-    mask_priced = df[price_col].notna()
+    weights=None,
+):
+    """Weighted-average of the K nearest sold neighbours' sqm prices."""
+    mask_priced = df[price_col].notna() & (df[price_col] > 0)
 
     coords_priced = df.loc[mask_priced, [lat_col, lon_col]].values
     coords_all = df[[lat_col, lon_col]].values
@@ -51,56 +85,63 @@ def compute_area_prices(
 
     if weights is None:
         weights = np.ones(k)
-
     weights = np.array(weights)
-
     if len(weights) != k:
         raise ValueError("Length of weights must equal k")
 
     tree = BallTree(coords_priced, metric="haversine")
-
     _, indices = tree.query(coords_all, k=k)
 
     priced_values = df.loc[mask_priced, price_col].values
 
-    area_prices = []
-    
-    for neighbor_idx in indices:
-        neighbor_prices = priced_values[neighbor_idx]
-        weighted_avg = np.average(neighbor_prices, weights=weights)
-        area_prices.append(weighted_avg)
-    
-    return np.array(area_prices)
+    area_prices = np.empty(len(df), dtype=float)
+    for i, neighbor_idx in enumerate(indices):
+        area_prices[i] = np.average(priced_values[neighbor_idx], weights=weights)
+    return area_prices
 
-# ---------------------------------------------------------------------
-# Main function
-# ---------------------------------------------------------------------
 
-def build_area_price_dataset(k=10, weighting=None):
-
+def build_area_price_dataset(property_type: str = "condominium") -> None:
+    cfg = CONFIGS[property_type]
     t0 = time.perf_counter()
 
-    condo_w_sales = pd.read_csv(INPUT_PATH)
+    print(f"Loading {cfg['input']} …", flush=True)
+    df = pd.read_csv(cfg["input"], low_memory=False)
+    print(f"  {len(df):,} rows × {df.shape[1]} cols")
 
-    if weighting is None:
-        weighting = [19,17,15,13,11,9,7,5,3,1]
+    weights = np.array(cfg["weights"])
+    if len(weights) != cfg["k"]:
+        raise ValueError("Length of configured weights must equal k")
 
-    if len(weighting) != k:
-            raise ValueError("Length of weights must equal k")
+    print(
+        f"\nComputing area square-meter prices "
+        f"(k={cfg['k']}, weights sum={weights.sum():.2f}) …",
+        flush=True,
+    )
+    df["area_square_meter_price_2022"] = compute_area_prices(
+        df, k=cfg["k"], weights=weights
+    )
 
-    weights = np.array(weighting)
-
-    condo_w_sales["area_square_meter_price_2022"] = compute_area_prices(condo_w_sales, k=k, weights=weights)
-
-    condo_w_sales.to_csv(OUTPUT_PATH, index=False)
+    df.to_csv(cfg["output"], index=False)
 
     elapsed = time.perf_counter() - t0
-
-    print(f"\nSaved → {OUTPUT_PATH}")
-    print(f"Rows: {len(condo_w_sales):,}")
+    print(f"\nSaved → {cfg['output']}")
+    print(f"Rows: {len(df):,}")
     print(f"Time: {elapsed:.1f}s")
 
-# ---------------------------------------------------------------------
+
+def _parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "--type",
+        choices=sorted(CONFIGS.keys()),
+        default="condominium",
+        help="Property type to process (default: condominium)",
+    )
+    return p.parse_args()
+
 
 if __name__ == "__main__":
-    build_area_price_dataset()
+    args = _parse_args()
+    build_area_price_dataset(property_type=args.type)

@@ -20,8 +20,11 @@ Output: models/artifacts/hybrid_model.joblib
 """
 
 import os
-import re
+import sys
 import time
+
+# Make `from models._shared import …` work when invoked as `python models/hybrid_model.py`.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import joblib
 import numpy as np
@@ -33,6 +36,14 @@ from sklearn.metrics import (
     r2_score,
 )
 from sklearn.neighbors import BallTree
+
+from models._shared import (
+    MUNICIPALITY_TO_REGION,
+    SAME_LOCATION_THRESHOLD,
+    compute_hedonic_correction,
+    parse_side,
+    rerank_neighbors,
+)
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -122,7 +133,6 @@ TRAFFIC_POI_COLS = [
 K_NEIGHBORS = 10
 QUERY_K = 50  # fetch extra candidates for tiebreaking within same building
 NEIGHBOR_WEIGHTS = np.array([19, 17, 15, 13, 11, 9, 7, 5, 3, 1])
-SAME_LOCATION_THRESHOLD = 1e-10  # radians — units in same building have distance ≈ 0
 
 # Columns to preserve from processed data for the variables display view
 # These include everything interesting before model transformations
@@ -189,211 +199,8 @@ DISPLAY_COLS_FROM_PROCESSED = [
     "unit_area_total",
 ]
 
-# ---------------------------------------------------------------------------
-# Municipality code → Region code  (official Danish NUTS mapping, 98 entries)
-# Region Hovedstaden=84, Sjælland=85, Syddanmark=83, Midtjylland=82,
-# Nordjylland=81
-# ---------------------------------------------------------------------------
-MUNICIPALITY_TO_REGION = {
-    # Region Hovedstaden (84) — 29 municipalities
-    101: 84,
-    147: 84,
-    151: 84,
-    153: 84,
-    155: 84,
-    157: 84,
-    159: 84,
-    161: 84,
-    163: 84,
-    165: 84,
-    167: 84,
-    169: 84,
-    173: 84,
-    175: 84,
-    183: 84,
-    185: 84,
-    187: 84,
-    190: 84,
-    201: 84,
-    210: 84,
-    217: 84,
-    219: 84,
-    223: 84,
-    230: 84,
-    240: 84,
-    250: 84,
-    260: 84,
-    270: 84,
-    400: 84,
-    # Region Sjælland (85) — 17 municipalities
-    253: 85,
-    259: 85,
-    265: 85,
-    269: 85,
-    306: 85,
-    316: 85,
-    320: 85,
-    326: 85,
-    329: 85,
-    330: 85,
-    336: 85,
-    340: 85,
-    350: 85,
-    360: 85,
-    370: 85,
-    376: 85,
-    390: 85,
-    # Region Syddanmark (83) — 22 municipalities
-    410: 83,
-    420: 83,
-    430: 83,
-    440: 83,
-    450: 83,
-    461: 83,
-    479: 83,
-    480: 83,
-    482: 83,
-    492: 83,
-    510: 83,
-    530: 83,
-    540: 83,
-    550: 83,
-    561: 83,
-    563: 83,
-    573: 83,
-    575: 83,
-    580: 83,
-    607: 83,
-    621: 83,
-    630: 83,
-    # Region Midtjylland (82) — 19 municipalities
-    615: 82,
-    657: 82,
-    661: 82,
-    665: 82,
-    671: 82,
-    706: 82,
-    707: 82,
-    710: 82,
-    727: 82,
-    730: 82,
-    740: 82,
-    741: 82,
-    746: 82,
-    751: 82,
-    756: 82,
-    760: 82,
-    766: 82,
-    779: 82,
-    791: 82,
-    # Region Nordjylland (81) — 11 municipalities
-    773: 81,
-    787: 81,
-    810: 81,
-    813: 81,
-    820: 81,
-    825: 81,
-    840: 81,
-    846: 81,
-    849: 81,
-    851: 81,
-    860: 81,
-}
-
-
-# ---------------------------------------------------------------------------
-# Address parsing helpers
-# ---------------------------------------------------------------------------
-_FLOOR_SIDE_RE = re.compile(r"(\d+|st)\.\s*(\w+)")
-
-
-def parse_side(address: str) -> str:
-    """Extract side code (tv/th/mf) from a Danish address string.
-
-    Returns "tv", "th", "mf", or "" if no recognisable side.
-    """
-    m = _FLOOR_SIDE_RE.search(str(address))
-    if m:
-        side = m.group(2).lower()
-        if side in ("tv", "th", "mf"):
-            return side
-    return ""
-
-
-def side_sort_key(target_side: str, neighbor_side: str) -> int:
-    """Return a sort key for neighbor_side relative to target_side.
-
-    If target is "tv": prefer tv(0) > mf(1) > th(2)
-    If target is "th": prefer th(0) > mf(1) > tv(2)
-    If target is "mf" or "":  side doesn't matter, return 0.
-    """
-    if target_side not in ("tv", "th"):
-        return 0
-    if neighbor_side == target_side:
-        return 0
-    if neighbor_side == "mf":
-        return 1
-    if neighbor_side in ("tv", "th"):
-        return 2
-    return 1  # numeric or unknown side
-
-
-def rerank_neighbors(
-    target_full_idx: int,
-    candidate_local: np.ndarray,
-    candidate_dists: np.ndarray,
-    sold_indices: np.ndarray,
-    floors: np.ndarray,
-    sides: np.ndarray,
-    k: int = K_NEIGHBORS,
-) -> np.ndarray:
-    """Re-sort BallTree candidates so that same-building ties are broken
-    by self-priority, floor proximity, then side preference.
-
-    Parameters
-    ----------
-    target_full_idx : int — index of the target property in the full arrays
-    candidate_local : (Q,) — local indices into the sold array from BallTree
-    candidate_dists : (Q,) — haversine distances from BallTree
-    sold_indices : (N_sold,) — mapping from local sold index to full index
-    floors : (N_all,) — unit_floor for every property (full array)
-    sides : (N_all,) — side string for every property (full array, object)
-    k : int — how many neighbors to return
-
-    Returns
-    -------
-    selected_local : (k,) — local sold-array indices of the best k neighbors
-    """
-    candidate_full = sold_indices[candidate_local]
-    target_floor = floors[target_full_idx]
-    target_side = sides[target_full_idx]
-
-    # Build sort keys for each candidate
-    n = len(candidate_local)
-    sort_keys = np.empty(
-        n,
-        dtype=[
-            ("is_not_self", "i1"),  # 0 if self, 1 otherwise (self first)
-            ("distance", "f8"),  # haversine distance
-            ("floor_diff", "i4"),  # |target_floor - neighbor_floor|
-            ("side_key", "i1"),  # side preference
-        ],
-    )
-
-    sort_keys["is_not_self"] = (candidate_full != target_full_idx).astype(np.int8)
-    sort_keys["distance"] = candidate_dists
-    sort_keys["floor_diff"] = np.abs(floors[candidate_full] - target_floor)
-
-    for i in range(n):
-        sort_keys["side_key"][i] = side_sort_key(
-            target_side, str(sides[candidate_full[i]])
-        )
-
-    order = np.argsort(
-        sort_keys, order=("is_not_self", "distance", "floor_diff", "side_key")
-    )
-    return candidate_local[order[:k]]
-
+# Helpers (MUNICIPALITY_TO_REGION, parse_side, side_sort_key, rerank_neighbors,
+# SAME_LOCATION_THRESHOLD) are imported from models/_shared.py — see the top of the file.
 
 # ---------------------------------------------------------------------------
 # Data loading helpers
@@ -552,16 +359,12 @@ def fit_hybrid_model(X_all, y_all, coords, sold_mask, log_sales_sqm, floors, sid
     base_log_price = np.average(neighbor_sales, axis=1, weights=NEIGHBOR_WEIGHTS)
 
     # Step 5: Hedonic correction (chunked to limit memory)
-    chunk_size = 10_000
-    weighted_corrections = np.empty(N, dtype=float)
-    for start in range(0, N, chunk_size):
-        end = min(start + chunk_size, N)
-        X_nb = X_all[nn_full_final[start:end]]  # (chunk, K, F)
-        diff = X_all[start:end, None, :] - X_nb
-        corrections = diff @ beta
-        weighted_corrections[start:end] = np.average(
-            corrections, axis=1, weights=NEIGHBOR_WEIGHTS
-        )
+    weighted_corrections = compute_hedonic_correction(
+        X_all=X_all,
+        nn_full=nn_full_final,
+        beta=beta,
+        weights=NEIGHBOR_WEIGHTS,
+    )
 
     # Step 6: Hybrid prediction
     y_pred_log = base_log_price + weighted_corrections
@@ -600,6 +403,10 @@ def save_artifacts(
 ):
     """Serialize all model artifacts to a single joblib file."""
     artifacts = {
+        "property_type": "condominium",
+        "area_denominator_field": "unit_area_residential",
+        "k_neighbors": K_NEIGHBORS,
+        "query_k": QUERY_K,
         "beta": model.coef_,
         "intercept": model.intercept_,
         "feature_names": feature_names,

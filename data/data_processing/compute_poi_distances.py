@@ -1,24 +1,31 @@
 """
 compute_poi_distances.py
 ------------------------
-For each condominium (BFE) in condominiums_features.csv, compute the distance
+For each property (BFE) in the input features CSV, compute the distance
 in metres to the closest POI of every type in poi_features.csv.
 
 Output columns (1 per POI type):
   dist_<type>_m       – great-circle distance in metres (float32)
 
 Usage:
+  # condominiums (default)
   python compute_poi_distances.py
 
+  # SFEs
+  python compute_poi_distances.py \\
+      --input data/raw_data/sfes_features.csv \\
+      --output data/processed_data/sfes_poi_distances.csv
+
 Memory strategy:
-  - Only bfe_number + centroid_lat/lon are loaded from the large condo file.
-  - Condo coords are pre-converted to radians once.
+  - Only bfe_number + centroid_lat/lon are loaded from the large property file.
+  - Property coords are pre-converted to radians once.
   - BallTree is built, queried, and discarded for each POI type independently.
   - Distance arrays stored as float32 (half the footprint of float64).
   - Final DataFrame is assembled in one pass from pre-built arrays, avoiding
     repeated concatenation or copy-on-write overhead.
 """
 
+import argparse
 import re
 import time
 
@@ -27,11 +34,11 @@ import pandas as pd
 from sklearn.neighbors import BallTree
 
 # ---------------------------------------------------------------------------
-# Paths - You can change this bu it should match for you as well
+# Default paths (overridable via --input / --output)
 # ---------------------------------------------------------------------------
-INPUT_PATH = "data/raw_data/condominiums_features.csv"
+DEFAULT_INPUT = "data/raw_data/condominiums_features.csv"
 POI_PATH = "data/raw_data/poi_features.csv"
-OUT_PATH = "data/processed_data/condominiums_poi_distances.csv"
+DEFAULT_OUTPUT = "data/processed_data/condominiums_poi_distances.csv"
 
 EARTH_RADIUS_M = 6_371_000.0
 
@@ -61,15 +68,18 @@ def sanitize(name: str) -> str:
 # ---------------------------------------------------------------------------
 # Main - this is the actual function you run below
 # ---------------------------------------------------------------------------
-def compute_poi_distances() -> None:
+def compute_poi_distances(
+    input_path: str = DEFAULT_INPUT,
+    output_path: str = DEFAULT_OUTPUT,
+) -> None:
     t0 = time.perf_counter()
 
     # ------------------------------------------------------------------
-    # 1. Load condominium coordinates (minimal columns only)
+    # 1. Load property coordinates (minimal columns only)
     # ------------------------------------------------------------------
-    print(f"Loading condominiums from {INPUT_PATH} …", flush=True)
+    print(f"Loading properties from {input_path} …", flush=True)
     condos = pd.read_csv(
-        INPUT_PATH,
+        input_path,
         usecols=["bfe_number", "centroid_lat", "centroid_lon"],
         dtype={
             "bfe_number": np.int64,
@@ -87,7 +97,7 @@ def compute_poi_distances() -> None:
     if n_dropped:
         print(f"  Dropped {n_dropped:,} rows with missing coordinates.")
 
-    print(f"  {len(condos):,} condominiums loaded.", flush=True)
+    print(f"  {len(condos):,} properties loaded.", flush=True)
 
     # Pre-convert to radians once - reused for every BallTree query
     condo_rad = np.radians(condos[["centroid_lat", "centroid_lon"]].values)
@@ -157,13 +167,21 @@ def compute_poi_distances() -> None:
         result_data[f"dist_{safe}_m"] = dist_arrays[f"dist_{safe}_m"]
 
     out = pd.DataFrame(result_data)
-    out.to_csv(OUT_PATH, index=False)
+    out.to_csv(output_path, index=False)
 
     total = time.perf_counter() - t0
-    print(f"Saved {len(out):,} rows × {len(out.columns)} columns → {OUT_PATH}")
+    print(f"Saved {len(out):,} rows × {len(out.columns)} columns → {output_path}")
     print(f"Total time: {total:.1f}s  ({total / 60:.1f} min)")
 
 
 # ---------------------------------------------------------------------------
+def _parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--input", default=DEFAULT_INPUT, help=f"Property features CSV (default: {DEFAULT_INPUT})")
+    p.add_argument("--output", default=DEFAULT_OUTPUT, help=f"Output CSV (default: {DEFAULT_OUTPUT})")
+    return p.parse_args()
+
+
 if __name__ == "__main__":
-    compute_poi_distances()
+    args = _parse_args()
+    compute_poi_distances(input_path=args.input, output_path=args.output)

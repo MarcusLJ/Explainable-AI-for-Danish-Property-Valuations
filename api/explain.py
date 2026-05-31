@@ -1,10 +1,14 @@
 """Core explanation logic for the hybrid valuation model."""
 
-import numpy as np
 import joblib
+import numpy as np
 
-from models.hybrid_model import rerank_neighbors, QUERY_K, K_NEIGHBORS
+from models._shared import rerank_neighbors
 from .schemas import ExplanationResponse, FeatureContribution, Neighbor
+
+# Fallback constants for older artifacts that don't carry k_neighbors / query_k.
+_FALLBACK_K_NEIGHBORS = 10
+_FALLBACK_QUERY_K = 50
 
 # ---------------------------------------------------------------------------
 # Human-readable display names for features
@@ -59,24 +63,44 @@ FEATURE_DISPLAY_NAMES = {
     "material_exterior_wall": "Exterior Wall Material",
     "material_roofing": "Roofing Material",
     "heating_installation": "Heating Installation",
+    "heating_medium": "Heating Medium",
     "heating_supplementary": "Supplementary Heating",
     "has_elevator": "Has Elevator",
     "slks_preserved": "Heritage Preserved",
     "slks_conservation_value": "Heritage Conservation Value",
     "slks_preservation_status": "Heritage Preservation Status",
     "facilities_kitchen": "Kitchen Facilities",
+    "facilities_toilet": "Toilet Facilities",
+    "facilities_shower": "Shower Facilities",
     "municipality_code": "Municipality",
     "region_code": "Region",
     "energy_label": "Energy Label",
+    "building_usage": "Building Usage (Parcelhus / Rækkehus)",
+    # SFE-specific size / land
+    "weighted_area": "Weighted Area (m²)",
+    "weighted_area_sq": "Weighted Area (squared)",
+    "weighted_area_log": "Weighted Area (log)",
+    "land_area": "Plot Area / Grundareal (m²)",
+    "land_area_log": "Plot Area (log)",
+    "area_basement": "Basement Area (m²)",
+    "area_legal_residential_basement": "Basement — Approved for Residential (m²)",
+    "area_utilized_attic": "Utilised Attic Area (m²)",
+    "area_unused_attic": "Unused Attic Area (m²)",
 }
 
 # ---------------------------------------------------------------------------
 # Feature groups: derived features that should be summed into one entry
 # ---------------------------------------------------------------------------
 FEATURE_GROUPS = {
+    # Condominium-side residential area group
     "unit_area_residential": "Residential Area",
     "m2_area_sq": "Residential Area",
     "m2_area_log": "Residential Area",
+    # SFE-side weighted area group
+    "weighted_area": "Weighted Area",
+    "weighted_area_sq": "Weighted Area",
+    "weighted_area_log": "Weighted Area",
+    # Shared
     "age": "Construction Year",
     "age_sq": "Construction Year",
     "construction_year": "Construction Year",
@@ -88,6 +112,7 @@ FEATURE_GROUPS = {
 # For each group, which feature provides the display value
 FEATURE_GROUP_VALUE_SOURCE = {
     "Residential Area": "unit_area_residential",
+    "Weighted Area": "weighted_area",
     "Construction Year": "construction_year",
     "Location": None,  # special: show "lat, lon"
 }
@@ -156,6 +181,27 @@ RAW_DISPLAY_NAMES = {
     "building_usage": "Building Usage Code",
     "condominium_tinglyst_area": "Registered Area (m\u00b2)",
     "unit_area_total": "Total Unit Area (m\u00b2)",
+    # SFE-specific raw display
+    "weighted_area": "Weighted Area (m\u00b2)",
+    "land_area": "Plot Area / Grundareal (m\u00b2)",
+    "area_building_residential": "Residential Area (m\u00b2)",
+    "area_utilized_attic": "Utilised Attic Area (m\u00b2)",
+    "area_unused_attic": "Unused Attic Area (m\u00b2)",
+    "area_basement": "Basement Area (m\u00b2)",
+    "area_legal_residential_basement": "Basement \u2014 Approved for Residential (m\u00b2)",
+    "heating_medium": "Heating Medium",
+    "facilities_toilet": "Toilet Facilities",
+    "facilities_shower": "Shower Facilities",
+    "additional_building_1_usage": "Aux. Building 1 Usage",
+    "additional_building_1_area": "Aux. Building 1 Area (m\u00b2)",
+    "additional_building_2_usage": "Aux. Building 2 Usage",
+    "additional_building_2_area": "Aux. Building 2 Area (m\u00b2)",
+    "additional_building_3_usage": "Aux. Building 3 Usage",
+    "additional_building_3_area": "Aux. Building 3 Area (m\u00b2)",
+    "additional_building_4_usage": "Aux. Building 4 Usage",
+    "additional_building_4_area": "Aux. Building 4 Area (m\u00b2)",
+    "additional_building_5_usage": "Aux. Building 5 Usage",
+    "additional_building_5_area": "Aux. Building 5 Area (m\u00b2)",
 }
 
 
@@ -164,6 +210,19 @@ class PropertyExplainer:
 
     def __init__(self, artifact_path: str):
         artifacts = joblib.load(artifact_path)
+
+        # Property-type metadata (backwards-compat for older artifacts)
+        self.property_type: str = artifacts.get("property_type", "condominium")
+        self.area_denominator_field: str = artifacts.get(
+            "area_denominator_field", "unit_area_residential"
+        )
+        self.area_label: str = (
+            "Weighted Area"
+            if self.property_type == "sfe"
+            else "Residential Area"
+        )
+        self.k_neighbors: int = int(artifacts.get("k_neighbors", _FALLBACK_K_NEIGHBORS))
+        self.query_k: int = int(artifacts.get("query_k", _FALLBACK_QUERY_K))
 
         self.beta = artifacts["beta"]
         self.intercept = artifacts["intercept"]
@@ -177,6 +236,7 @@ class PropertyExplainer:
         self.bfe_numbers = artifacts["bfe_numbers"]
         self.addresses = artifacts["addresses"]
         self.property_values_2022 = artifacts["property_values_2022"]
+        # For SFE artifacts, `unit_areas` carries the weighted_area.
         self.unit_areas = artifacts["unit_areas"]
         self.weights = artifacts["weights"]
         self.categorical_columns = artifacts["categorical_columns"]
@@ -199,8 +259,12 @@ class PropertyExplainer:
                 )
 
     def search(self, query: str, limit: int = 10) -> list[dict]:
-        """Search properties by BFE number prefix or address substring."""
-        results = []
+        """Search properties by BFE number prefix or address substring.
+
+        Returned items carry `property_type` so the API can merge results
+        from multiple explainers without losing the type information.
+        """
+        results: list[dict] = []
         q = query.strip()
         q_lower = q.lower()
 
@@ -213,6 +277,7 @@ class PropertyExplainer:
                         {
                             "bfe_number": bfe,
                             "address": str(self.addresses[idx]),
+                            "property_type": self.property_type,
                         }
                     )
                     if len(results) >= limit:
@@ -226,6 +291,7 @@ class PropertyExplainer:
                         {
                             "bfe_number": bfe,
                             "address": str(self.addresses[idx]),
+                            "property_type": self.property_type,
                         }
                     )
                     if len(results) >= limit:
@@ -244,20 +310,25 @@ class PropertyExplainer:
         official_sqm = official_value / unit_area
         address = str(self.addresses[idx])
 
-        # --- Find 10 nearest SOLD properties (with reranking) ---
+        # --- Find K nearest SOLD properties ---
+        # Condominiums apply in-building reranking (multi-unit ties); SFEs are
+        # one-per-coordinate so we just take the first K returned by BallTree.
         query_point = self.coords_rad[idx].reshape(1, -1)
-        q_k = min(QUERY_K, len(self.sold_indices))
+        q_k = min(self.query_k, len(self.sold_indices))
         distances, sold_nn_local_raw = self.tree_sold.query(query_point, k=q_k)
 
-        sold_nn_local = rerank_neighbors(
-            target_full_idx=idx,
-            candidate_local=sold_nn_local_raw[0],
-            candidate_dists=distances[0],
-            sold_indices=self.sold_indices,
-            floors=self.floors,
-            sides=self.sides,
-            k=K_NEIGHBORS,
-        )
+        if self.property_type == "condominium":
+            sold_nn_local = rerank_neighbors(
+                target_full_idx=idx,
+                candidate_local=sold_nn_local_raw[0],
+                candidate_dists=distances[0],
+                sold_indices=self.sold_indices,
+                floors=self.floors,
+                sides=self.sides,
+                k=self.k_neighbors,
+            )
+        else:
+            sold_nn_local = sold_nn_local_raw[0, : self.k_neighbors]
         # Map local sold-tree indices back to full-array indices
         neighbor_idx = self.sold_indices[sold_nn_local]
 
@@ -333,6 +404,8 @@ class PropertyExplainer:
         difference_pct = (reconstructed_value - official_value) / official_value * 100
 
         return ExplanationResponse(
+            property_type=self.property_type,
+            area_label=self.area_label,
             bfe_number=bfe_number,
             address=address,
             official_valuation_2022=int(official_value),
