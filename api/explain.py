@@ -86,7 +86,112 @@ FEATURE_DISPLAY_NAMES = {
     "area_legal_residential_basement": "Basement — Approved for Residential (m²)",
     "area_utilized_attic": "Utilised Attic Area (m²)",
     "area_unused_attic": "Unused Attic Area (m²)",
+    # Per-usage aggregated auxiliary buildings (SFE features) — BBR codes:
+    "aux_area_anneks": "Anneks (BBR 185) Area (m²)",
+    "aux_area_helaars_other": "Anden helårsbeboelse (BBR 190) Area (m²)",
+    "aux_area_workshop": "Værksted / Workshop (BBR 223) Area (m²)",
+    "aux_area_garage": "Garage (BBR 910) Area (m²)",
+    "aux_area_carport": "Carport (BBR 920) Area (m²)",
+    "aux_area_shed": "Udhus / Shed (BBR 930) Area (m²)",
+    "aux_area_greenhouse": "Drivhus / Greenhouse (BBR 940) Area (m²)",
+    "aux_area_canopy": "Fritliggende overdækning / Canopy (BBR 950) Area (m²)",
+    "aux_area_conservatory": "Fritliggende udestue / Conservatory (BBR 960) Area (m²)",
+    "aux_area_agricultural": "Tiloversbleven landbrugsbygning / Surplus agric. (BBR 970) Area (m²)",
+    "aux_area_dilapidated": "Faldefærdig bygning / Dilapidated (BBR 990) Area (m²)",
 }
+
+# ---------------------------------------------------------------------------
+# BBR categorical code → human label (Danish, with English in parens).
+# These are the codes the user provided; consulted by both the contribution
+# panel (so the "value" column reads "5 - Træ (Wood)" instead of "5") and the
+# raw-variables view.
+# ---------------------------------------------------------------------------
+CATEGORICAL_CODE_LABELS: dict[str, dict[int, str]] = {
+    "material_exterior_wall": {
+        1: "1 - Mursten (Brick)",
+        2: "2 - Letbetonsten (Lightweight concrete blocks)",
+        3: "3 - Fibercement herunder asbest (Fibre cement incl. asbestos)",
+        4: "4 - Bindingsværk (Timber framing)",
+        5: "5 - Træ (Wood)",
+        6: "6 - Betonelementer (Precast concrete elements)",
+        8: "8 - Metal (Metal)",
+        10: "10 - Fibercement uden asbest (Fibre cement without asbestos)",
+        11: "11 - Plastmaterialer (Plastic materials)",
+        12: "12 - Glas (Glass)",
+        80: "80 - Ingen (None)",
+        90: "90 - Andet materiale (Other material)",
+    },
+    "material_roofing": {
+        1: "1 - Tagpap med lille hældning (Bitumen roof, low slope)",
+        2: "2 - Tagpap med stor hældning (Bitumen roof, steep slope)",
+        3: "3 - Fibercement herunder asbest (Fibre cement incl. asbestos)",
+        4: "4 - Betontagsten (Concrete roof tiles)",
+        5: "5 - Tegl (Clay tiles)",
+        6: "6 - Metal (Metal)",
+        7: "7 - Stråtag (Thatched roof)",
+        10: "10 - Fibercement uden asbest (Fibre cement without asbestos)",
+        11: "11 - Plastmaterialer (Plastic materials)",
+        12: "12 - Glas (Glass)",
+        20: "20 - Levende tage (Green / living roof)",
+        90: "90 - Andet materiale (Other material)",
+    },
+    "heating_installation": {
+        1: "1 - Fjernvarme/blokvarme (District / block heating)",
+        2: "2 - Centralvarme med én fyringsenhed (Central heating, one boiler)",
+        3: "3 - Ovn til fast og flydende brændsel (Stove, solid/liquid fuel)",
+        5: "5 - Varmepumpe (Heat pump)",
+        6: "6 - Centralvarme med to fyringsenheder (Central heating, two boilers)",
+        7: "7 - Elvarme (Electric heating)",
+        8: "8 - Gasradiator (Gas radiator)",
+        9: "9 - Ingen varmeinstallation (No heating installation)",
+        99: "99 - Blandet (Mixed)",
+    },
+    "heating_medium": {
+        1: "1 - Elektricitet (Electricity)",
+        2: "2 - Gasværksgas (Town gas)",
+        3: "3 - Flydende brændsel (Liquid fuel)",
+        4: "4 - Fast brændsel (Solid fuel)",
+        6: "6 - Halm (Straw)",
+        7: "7 - Naturgas (Natural gas)",
+        9: "9 - Andet (Other)",
+    },
+    "heating_supplementary": {
+        0: "0 - Ikke oplyst (Not specified)",
+        1: "1 - Varmepumpe (Heat pump)",
+        2: "2 - Brændeovne og lignende med skorsten (Wood-burning stove w/ chimney)",
+        3: "3 - Biopejse og lignende uden skorsten (Bio fireplace, no chimney)",
+        4: "4 - Solpaneler (Solar panels)",
+        5: "5 - Pejs (Fireplace)",
+        6: "6 - Gasradiator (Gas radiator)",
+        7: "7 - Elvarme (Electric heating)",
+        10: "10 - Biogasanlæg (Biogas installation)",
+        80: "80 - Andet (Other)",
+        90: "90 - (UDFASES) Bygningen har ingen supplerende varme (deprecated: none)",
+    },
+}
+
+
+def _label_categorical(col: str, val) -> str | None:
+    """Return the labeled string for a BBR categorical code, or None.
+
+    `None` means "no label available — fall back to the existing display."
+    """
+    if col not in CATEGORICAL_CODE_LABELS:
+        return None
+    if val is None:
+        return None
+    if isinstance(val, float):
+        if np.isnan(val):
+            return None
+        if val != int(val):
+            return None
+        val = int(val)
+    try:
+        code = int(val)
+    except (TypeError, ValueError):
+        return None
+    return CATEGORICAL_CODE_LABELS[col].get(code)
+
 
 # ---------------------------------------------------------------------------
 # Feature groups: derived features that should be summed into one entry
@@ -100,6 +205,16 @@ FEATURE_GROUPS = {
     "weighted_area": "Weighted Area",
     "weighted_area_sq": "Weighted Area",
     "weighted_area_log": "Weighted Area",
+    # SFE-side living-area components — fold into "Weighted Area" group so the
+    # weighted_area headline absorbs all the size-related signal in one row.
+    "area_building_residential": "Weighted Area",
+    "area_utilized_attic": "Weighted Area",
+    "area_unused_attic": "Weighted Area",
+    "area_basement": "Weighted Area",
+    "area_legal_residential_basement": "Weighted Area",
+    # SFE-side plot-area group (avoid the duplicate Plot Area row)
+    "land_area": "Plot Area",
+    "land_area_log": "Plot Area",
     # Shared
     "age": "Construction Year",
     "age_sq": "Construction Year",
@@ -111,8 +226,9 @@ FEATURE_GROUPS = {
 
 # For each group, which feature provides the display value
 FEATURE_GROUP_VALUE_SOURCE = {
-    "Residential Area": "unit_area_residential",
+    "Residential Area": "unit_area_residential",  # condo path stays unchanged
     "Weighted Area": "weighted_area",
+    "Plot Area": "land_area",
     "Construction Year": "construction_year",
     "Location": None,  # special: show "lat, lon"
 }
@@ -202,6 +318,18 @@ RAW_DISPLAY_NAMES = {
     "additional_building_4_area": "Aux. Building 4 Area (m\u00b2)",
     "additional_building_5_usage": "Aux. Building 5 Usage",
     "additional_building_5_area": "Aux. Building 5 Area (m\u00b2)",
+    # Per-usage aggregated auxiliary buildings (variables view) \u2014 BBR codes
+    "aux_area_anneks": "Anneks (BBR 185) Area (m\u00b2)",
+    "aux_area_helaars_other": "Anden hel\u00e5rsbeboelse (BBR 190) Area (m\u00b2)",
+    "aux_area_workshop": "V\u00e6rksted / Workshop (BBR 223) Area (m\u00b2)",
+    "aux_area_garage": "Garage (BBR 910) Area (m\u00b2)",
+    "aux_area_carport": "Carport (BBR 920) Area (m\u00b2)",
+    "aux_area_shed": "Udhus / Shed (BBR 930) Area (m\u00b2)",
+    "aux_area_greenhouse": "Drivhus / Greenhouse (BBR 940) Area (m\u00b2)",
+    "aux_area_canopy": "Fritliggende overd\u00e6kning / Canopy (BBR 950) Area (m\u00b2)",
+    "aux_area_conservatory": "Fritliggende udestue / Conservatory (BBR 960) Area (m\u00b2)",
+    "aux_area_agricultural": "Tiloversbleven landbrugsbygning (BBR 970) Area (m\u00b2)",
+    "aux_area_dilapidated": "Faldef\u00e6rdig bygning (BBR 990) Area (m\u00b2)",
 }
 
 
@@ -383,13 +511,16 @@ class PropertyExplainer:
         predicted_log_sqm = base_log_price + weighted_correction
         predicted_sqm_dkk = float(np.exp(predicted_log_sqm))
 
-        # Convert log contributions to DKK/m2 (first-order approximation)
-        dkk_contributions = base_price_dkk * log_contributions
-
-        # Nonlinear residual
+        # Convert log contributions to DKK/m2 via Aumann–Shapley allocation:
+        # split the exact total correction proportionally to each feature's log share.
         total_correction_dkk = predicted_sqm_dkk - base_price_dkk
-        sum_approx = float(np.sum(dkk_contributions))
-        nonlinear_residual = total_correction_dkk - sum_approx
+        sum_log = float(np.sum(log_contributions))
+        # Guard against sum_log ≈ 0 (subject identical to weighted neighbour avg) so we don't /0.
+        if abs(sum_log) > 1e-12:
+            dkk_contributions = total_correction_dkk * (log_contributions / sum_log)
+        else:
+            dkk_contributions = np.zeros_like(log_contributions)
+        nonlinear_residual = 0.0  # bars now sum exactly; no leftover phantom term
 
         # --- Collapse features (categoricals + groups) ---
         contributions = self._collapse_contributions(
@@ -443,7 +574,9 @@ class PropertyExplainer:
             if parent is not None:
                 collapsed[parent] = collapsed.get(parent, 0.0) + dkk_contributions[i]
                 if parent not in feature_values:
-                    feature_values[parent] = str(cat_values_row.get(parent, ""))
+                    raw_val = cat_values_row.get(parent, "")
+                    labeled = _label_categorical(parent, raw_val)
+                    feature_values[parent] = labeled if labeled is not None else str(raw_val)
             elif fname in FEATURE_GROUPS:
                 # Group derived features
                 group_name = FEATURE_GROUPS[fname]
@@ -489,16 +622,32 @@ class PropertyExplainer:
             lon = self.X_all[idx, lon_idx]
             return f"{lat:.4f}, {lon:.4f}"
         if source:
-            return self._get_feature_value(idx, source)
+            # Try the processed feature matrix first; fall back to raw_property_data
+            # for features that aren't in feature_names (e.g. construction_year was
+            # dropped from the SFE feature set but still exists in raw_property_data).
+            if source in self.feature_names:
+                return self._get_feature_value(idx, source)
+            if source in self.raw_property_data.columns:
+                val = self.raw_property_data.iloc[idx][source]
+                if val is None or (isinstance(val, float) and np.isnan(val)):
+                    return ""
+                if isinstance(val, float) and val == int(val):
+                    return str(int(val))
+                if isinstance(val, float):
+                    return f"{val:.2f}"
+                return str(val)
         return ""
 
     def _get_feature_value(self, idx: int, feature_name: str) -> str:
         """Get the human-readable value of a numeric feature for display."""
         try:
             feat_idx = self.feature_names.index(feature_name)
-            val = self.X_all[idx, feat_idx]
-            if val == int(val):
-                return str(int(val))
+            val = float(self.X_all[idx, feat_idx])
+            # Snap near-integer floats (e.g. sub-epsilon residuals from the
+            # standardise/restore round-trip) to the nearest integer so the
+            # variables view shows "0" instead of "-0.00" for true-zero cols.
+            if abs(val - round(val)) < 0.01:
+                return str(int(round(val)))
             return f"{val:.2f}"
         except ValueError:
             return ""
@@ -510,6 +659,11 @@ class PropertyExplainer:
         for col in self.raw_property_data.columns:
             display_name = RAW_DISPLAY_NAMES.get(col, col)
             val = row[col]
+            # Use Danish + English label for known BBR categorical codes.
+            labeled = _label_categorical(col, val)
+            if labeled is not None:
+                result[display_name] = labeled
+                continue
             if val is None or (isinstance(val, float) and np.isnan(val)):
                 result[display_name] = ""
             elif isinstance(val, float) and val == int(val):

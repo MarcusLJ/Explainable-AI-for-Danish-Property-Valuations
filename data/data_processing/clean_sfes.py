@@ -37,24 +37,73 @@ SFE_PATH = "data/raw_data/sfes_features.csv"
 POI_DIST_PATH = "data/processed_data/sfes_poi_distances.csv"
 OUT_PATH = "data/processed_data/sfes_clean.csv"
 
-# SFE building usage codes we KEEP:
+# SFE main-building usage codes we KEEP (per the updated extraction spec):
 #   120 = parcelhus (single-family detached / villa)
+#   121 = stuehus til landbrugsejendom (farmhouse residence)
+#   122 = fritliggende enfamiliehus i tæt-lav bebyggelse
 #   130 = rækkehus (rowhouse — one BBR variant)
 #   131 = rækkehus (rowhouse — another BBR variant)
-# 132 (tofamiliehus) and 110 (ubebygget grund) are excluded by the spec.
-SFE_BUILDING_USAGES = {120, 130, 131}
+#   132 = række/kæde/dobbelthus med lodret skel (two-unit variant)
+# Any other main-building code (incl. 110 ubebygget grund, 140 ejerlejlighed,
+# 132+ commercial / agricultural) → row excluded.
+SFE_BUILDING_USAGES = {120, 121, 122, 130, 131, 132}
 
-# BBR area-type factors for the weighted area, per the user spec.
+# BBR additional-building usage codes that are ALLOWED to remain on a row.
+# Any additional building outside this set with non-zero area → drop the row.
+# Code 999 (Ukendt) is allowed only structurally: we zero that specific slot
+# but keep the row. Same applies if an unapproved code happens to have area=0.
+ALLOWED_AUX_USAGES = frozenset({
+    0,    # empty slot (no auxiliary building)
+    185,  # Anneks i tilknytning til helårsbolig
+    190,  # Anden bygning til helårsbeboelse
+    223,  # Værksted (workshop)
+    910,  # Garage
+    920,  # Carport
+    930,  # Udhus
+    940,  # Drivhus
+    950,  # Fritliggende overdækning (canopy)
+    960,  # Fritliggende udestue (conservatory)
+    970,  # Tiloversbleven landbrugsbygning
+    990,  # Faldefærdig bygning (dilapidated)
+    999,  # Ukendt bygning (zeroed out, row kept)
+})
+
+# BBR area-type factors for the weighted area, per the user spec from §1.
 # Indbygget/fritliggende cannot be distinguished in this CSV → assume fritliggende.
 AUXILIARY_BUILDING_FACTORS: dict[int, float] = {
-    120: 0.80,  # Anneks (residential auxiliary)
-    910: 0.25,  # Garage
-    920: 0.25,  # Udhus
-    930: 0.10,  # Drivhus
-    940: 0.25,  # Storage / lager
-    950: 0.10,  # Other auxiliary
-    970: 0.10,  # Landbrugsbygning ikke i brug
+    185: 0.80,  # Anneks i tilknytning til helårsbolig
+    190: 0.80,  # Anden bygning til helårsbeboelse (treated as anneks-equivalent)
+    223: 0.10,  # Værksted (workshop)
+    910: 0.25,  # Garage (fritliggende)
+    920: 0.10,  # Carport (fritliggende)
+    930: 0.25,  # Udhus (fritliggende)
+    940: 0.10,  # Drivhus
+    950: 0.10,  # Fritliggende overdækning
+    960: 0.25,  # Fritliggende udestue
+    970: 0.10,  # Tiloversbleven landbrugsbygning
+    990: 0.00,  # Faldefærdig bygning — contributes no weighted area
 }
+
+# Per-usage auxiliary-area feature names. Each row's additional_building_{1..5}
+# entries are summed into one of these columns based on usage code, so the
+# regression sees "this property has 20 m² of garage" rather than five
+# anonymous (usage, area) slots that the model can't make sense of.
+AUXILIARY_AREA_COLUMNS: dict[int, str] = {
+    185: "aux_area_anneks",
+    190: "aux_area_helaars_other",
+    223: "aux_area_workshop",
+    910: "aux_area_garage",
+    920: "aux_area_carport",
+    930: "aux_area_shed",          # udhus
+    940: "aux_area_greenhouse",    # drivhus
+    950: "aux_area_canopy",        # fritliggende overdækning
+    960: "aux_area_conservatory",  # fritliggende udestue
+    970: "aux_area_agricultural",
+    990: "aux_area_dilapidated",
+}
+
+# Hard outlier filters per user spec.
+MAX_RESIDENTIAL_AREA = 600  # m² — drop rows above this; mansions blow up the OLS tail.
 
 # POI distance columns to join (subset that matters for SFE valuation).
 POI_COLS = [
@@ -119,6 +168,26 @@ def compute_weighted_area(df: pd.DataFrame) -> pd.Series:
     return wa
 
 
+def compute_auxiliary_areas(df: pd.DataFrame) -> dict[str, pd.Series]:
+    """Sum additional_building_{1..5}_area into per-usage categories.
+
+    Returns a dict {col_name: Series} containing one column per entry in
+    AUXILIARY_AREA_COLUMNS. A property with a 20 m² garage as
+    additional_building_1 and a 8 m² greenhouse as additional_building_3 ends
+    up with aux_area_garage=20 and aux_area_greenhouse=8.
+    """
+    out = {name: pd.Series(0, index=df.index, dtype=int)
+           for name in AUXILIARY_AREA_COLUMNS.values()}
+    for k in range(1, 6):
+        usage_col = f"additional_building_{k}_usage"
+        area_col = f"additional_building_{k}_area"
+        usage = df[usage_col].fillna(0).astype(int)
+        area = df[area_col].clip(lower=0).fillna(0).astype(int)
+        for code, col_name in AUXILIARY_AREA_COLUMNS.items():
+            out[col_name] = out[col_name] + np.where(usage == code, area, 0)
+    return out
+
+
 def main() -> None:
     t0 = time.perf_counter()
 
@@ -174,6 +243,56 @@ def main() -> None:
     df["area_building_residential"] = df["area_building_residential"].abs()
     df = df[df["area_building_residential"] > 0]
     print(f"  area_building_residential ≤ 0:      -{before - len(df):,} rows")
+
+    # h) area_building_residential ≤ MAX_RESIDENTIAL_AREA (drops mansions whose
+    #    extreme size² and commercial/auxiliary mixes destabilise the OLS tail).
+    before = len(df)
+    df = df[df["area_building_residential"] <= MAX_RESIDENTIAL_AREA]
+    print(
+        f"  area_building_residential > {MAX_RESIDENTIAL_AREA}:     -{before - len(df):,} rows"
+    )
+
+    # i) Commercial area must never exceed residential area. A property whose
+    #    commercial floor area is larger than its residential floor area is
+    #    fundamentally a commercial property mis-classified as an SFE; the
+    #    valuation model is not designed for those.
+    before = len(df)
+    commercial = df["area_building_commercial"].fillna(0)
+    residential = df["area_building_residential"].fillna(0)
+    df = df[commercial <= residential]
+    print(
+        f"  area_building_commercial > residential: -{before - len(df):,} rows"
+    )
+
+    # j) Additional-building usage validation per the updated extraction spec:
+    #    - Code 999 (ukendt): zero out that specific slot but keep the row.
+    #    - Unapproved code with area == 0: zero out the slot, keep the row.
+    #    - Unapproved code with area > 0: drop the row (real building of a
+    #      non-residential / mis-classified type).
+    #    With the current extraction this is a defensive no-op because the
+    #    pipeline upstream already restricts the codes, but it keeps cleaning
+    #    robust against future re-extractions.
+    before = len(df)
+    row_drop_mask = pd.Series(False, index=df.index)
+    for k in range(1, 6):
+        u_col = f"additional_building_{k}_usage"
+        a_col = f"additional_building_{k}_area"
+        usage = df[u_col].fillna(0).astype(int)
+        area = df[a_col].fillna(0)
+        approved = usage.isin(ALLOWED_AUX_USAGES)
+        # Slot-zeroing: (999 OR unapproved-but-zero-area) → blank that slot.
+        zero_slot = (usage == 999) | (~approved & (area <= 0))
+        if zero_slot.any():
+            df.loc[zero_slot, u_col] = 0
+            df.loc[zero_slot, a_col] = 0
+        # Row-drop: unapproved code AND area > 0.
+        row_drop_mask |= (~approved) & (area > 0)
+    if row_drop_mask.any():
+        df = df[~row_drop_mask]
+    n_dropped = before - len(df)
+    print(
+        f"  additional_building disallowed code w/ area>0: -{n_dropped:,} rows"
+    )
 
     print(f"  Total after row filters: {len(df):,}  (removed {n0 - len(df):,})")
     df = df.reset_index(drop=True)
@@ -275,7 +394,7 @@ def main() -> None:
     df = df.drop(columns=["valuation_usage_code"], errors="ignore")
 
     # ----------------------------------------------------------------------
-    # 4. Compute weighted area (BBR factors)
+    # 4. Compute weighted area (BBR factors) + per-usage auxiliary areas
     # ----------------------------------------------------------------------
     print("\nComputing weighted area …")
     df["weighted_area"] = compute_weighted_area(df)
@@ -286,6 +405,15 @@ def main() -> None:
         f"  weighted_area summary: min={df['weighted_area'].min():.1f}, "
         f"median={df['weighted_area'].median():.1f}, max={df['weighted_area'].max():.1f}"
     )
+
+    print("\nComputing per-usage auxiliary-area features …")
+    aux = compute_auxiliary_areas(df)
+    for col_name, series in aux.items():
+        df[col_name] = series
+    nonzero_summary = {c: int((df[c] > 0).sum()) for c in AUXILIARY_AREA_COLUMNS.values()}
+    print("  Rows with non-zero auxiliary area, by category:")
+    for c, n in nonzero_summary.items():
+        print(f"    {c:<28} {n:>9,}")
 
     # ----------------------------------------------------------------------
     # 5. Join POI distances

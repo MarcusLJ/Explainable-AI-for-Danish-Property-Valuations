@@ -427,6 +427,9 @@
       `;
 
       // --- Explanation chart ---
+      // Show every non-trivial contribution (≥ 1 DKK/m²) so a simple property
+      // with low per-feature impact still gets a visible breakdown. The list
+      // is already sorted by |dkk|, so we just take the top 25.
       const contribs = data.contributions.filter(c => Math.abs(c.contribution_dkk) >= 1);
       const top = contribs.slice(0, 25);
       top.reverse();

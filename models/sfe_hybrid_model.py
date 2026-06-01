@@ -74,6 +74,11 @@ DROP_COLS = [
     "energy_label_valid_from",
     "land_lot_code",
     "supplementary_city_name",
+    # Exact linear dual of `age` (age = 2022 - construction_year). Keeping
+    # both causes OLS to dump the entire age signal into age_sq via the
+    # collinear pair, which corrupts feature attributions. Keep `age` and
+    # `age_sq` only.
+    "construction_year",
     # Targets / leakage
     "square_meter_price_2022",
     "price_2022",
@@ -250,6 +255,10 @@ EARLY_DROP_COLS = [
     "cadastre_registered_area",
     "unit_area_total",
     "unit_area_commercial",
+    # BBR unit-level residential area; for SFEs this duplicates
+    # area_building_residential and creates a near-collinear pair that
+    # splits the size signal across two columns in the explainer.
+    "unit_area_residential",
     "land_lot_code",
     "energy_label_valid_from",
     "supplementary_city_name",
@@ -320,6 +329,22 @@ DISPLAY_COLS_FROM_PROCESSED = [
     "additional_building_4_area",
     "additional_building_5_usage",
     "additional_building_5_area",
+    # Per-usage aggregated auxiliary areas (model features + variables view).
+    # Keys match the BBR codes documented in clean_sfes.py:
+    #   185 anneks, 190 helårsbeboelse, 223 værksted, 910 garage, 920 carport,
+    #   930 udhus, 940 drivhus, 950 overdækning, 960 udestue, 970 landbrug,
+    #   990 faldefærdig.
+    "aux_area_anneks",
+    "aux_area_helaars_other",
+    "aux_area_workshop",
+    "aux_area_garage",
+    "aux_area_carport",
+    "aux_area_shed",
+    "aux_area_greenhouse",
+    "aux_area_canopy",
+    "aux_area_conservatory",
+    "aux_area_agricultural",
+    "aux_area_dilapidated",
     # POI distances
     "dist_bus_m",
     "dist_metro_m",
@@ -422,21 +447,52 @@ def prepare_features(df: pd.DataFrame):
 
 
 def fit_hybrid_model(X_all, y_all, coords, sold_mask, log_sales_sqm):
-    """Fit the SFE hybrid model (no rerank — one unit per coordinate)."""
-    # sklearn LinearRegression(fit_intercept=True, copy_X=False) centres X
-    # in-place by subtracting per-column means. We want X_all to remain in its
-    # original scale for the explainer, so capture the means before fit and
-    # add them back after. copy_X=False avoids an internal ~1 GB copy of the
-    # float32 feature matrix on this dataset size.
-    print("  Capturing column means for post-fit restore …", flush=True)
+    """Fit the SFE hybrid model (no rerank — one unit per coordinate).
+
+    Standardisation note
+    --------------------
+    Pure OLS is scale-invariant in exact arithmetic, but with raw-scale columns
+    whose norms differ by 3–9 orders of magnitude (e.g. age_sq σ≈8,000 vs.
+    one-hot dummies σ≤1), the float32 LAPACK SVD path used by sklearn rounds
+    tiny coefficients down to ~1e-7 (the float32 epsilon), collapsing ~99 %
+    of the attribution mass into the two largest-norm columns (age_sq and
+    weighted_area_sq). We empirically verified that even after the
+    residential≤600 cap + deduplication, plain raw OLS still leaves only ~4
+    features with non-trivial contributions per property — the column-norm
+    asymmetry is the dominant numerical issue, not the outliers.
+
+    To recover non-trivial coefficients for every feature we z-standardise
+    X_all before the fit, then map the standardised-scale beta back to raw
+    scale so the existing explainer math (`feature_diff * beta` in raw scale)
+    keeps working unchanged.
+    """
+    print("  Capturing column means and stds for standardisation …", flush=True)
     x_mean = X_all.mean(axis=0)  # float32, shape (F,)
+    x_std = X_all.std(axis=0)    # float32, shape (F,)
+    # Guard against zero-variance columns — replace with 1 so the divide is a
+    # no-op and beta_std for that feature is whatever OLS assigns (usually 0).
+    safe_std = np.where(x_std > 0, x_std, 1).astype(np.float32)
+
+    # Standardise X_all in place: float32 throughout to keep memory flat.
+    X_all -= x_mean
+    X_all /= safe_std
 
     model = LinearRegression(copy_X=False)
     model.fit(X_all, y_all)
-    beta = model.coef_
 
-    # Restore X_all to its pre-fit values (in place; no extra allocation).
+    # Restore X_all to raw scale in place (no extra allocation).
+    X_all *= safe_std
     X_all += x_mean
+
+    # Map standardised-scale beta -> raw-scale beta so the explainer (which
+    # consumes raw X) reproduces identical predictions.
+    beta_std = model.coef_.copy().astype(np.float64)
+    intercept_std = float(model.intercept_)
+    beta_raw = beta_std / safe_std.astype(np.float64)
+    intercept_raw = intercept_std - x_mean.astype(np.float64) @ beta_raw
+    model.coef_ = beta_raw.astype(np.float64)
+    model.intercept_ = float(intercept_raw)
+    beta = model.coef_
 
     sold_indices = np.where(sold_mask)[0]
     coords_rad = np.radians(coords)

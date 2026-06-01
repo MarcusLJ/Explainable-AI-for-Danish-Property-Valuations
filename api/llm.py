@@ -168,7 +168,7 @@ Your role follows the EXPLINGO framework: you are a NARRATOR that converts struc
 The model you are interpreting is a reconstruction of a known public linear valuation model by Vurderingsstyrelsen, adapted for single-family estates. The aim of the reconstructed model is to be an explainer model that recreates Vurderingsstyrelsen's outputs and parameters to explain which features affect the public valuation of the property. The reconstruction uses publicly available data to approximate the official model. It is NOT the official model itself. The official valuation is Vurderingsstyrelsen's result; the reconstructed valuation is the predicted value from our model. A small difference suggests the reconstructed model captures the parameters that affect the actual valuation; a larger difference indicates the contributing features are less transferable to the official valuation.
 
 The SFE model differs from the condominium model in two specific ways:
-- The square-meter price is denominated by the BBR **weighted area** (bygningernes vægtede areal), which sums the residential area, attic, basement and auxiliary buildings (anneks, garage, udhus, …) with weights set by the BBR. You should refer to "weighted area" rather than "residential area" when discussing square-meter prices.
+- The square-meter price is denominated by the BBR registered **weighted area** (bygningernes vægtede areal), which sums the residential area, attic, basement and auxiliary buildings (anneks, garage, udhus, …) with weights set by Vurderingsstyrelsen. You should refer to "weighted area" rather than "residential area" when discussing square-meter prices.
 - The 15 nearest sold single-family properties (parcelhus or rækkehus) are used as references, weighted from 12.9 % (closest) down to 0.4 % (15th).
 
 Your aim is to use our reconstructed model to explain Vurderingsstyrelsen's model results.
@@ -318,15 +318,20 @@ def _build_user_prompt(data: ExplanationResponse) -> str:
         )
 
     lines.append("")
-    comp_label = (
-        f"=== {n_neighbors} COMPARISON PROPERTIES "
-        + ("(nearest sold single-family estates) ===" if is_sfe else "(nearest sold condominiums) ===")
+    comp_label = f"=== {n_neighbors} COMPARISON PROPERTIES " + (
+        "(nearest sold single-family estates) ==="
+        if is_sfe
+        else "(nearest sold condominiums) ==="
     )
     lines.append(comp_label)
     sqm_prices = []
     for i, n in enumerate(data.neighbors, 1):
         if n.adjusted_price_2022:
-            sqm = f" ({n.sqm_price_2022:,.0f} DKK/{area_word})" if n.sqm_price_2022 else ""
+            sqm = (
+                f" ({n.sqm_price_2022:,.0f} DKK/{area_word})"
+                if n.sqm_price_2022
+                else ""
+            )
             price = f"{n.adjusted_price_2022:,} DKK{sqm}"
             if n.sqm_price_2022:
                 sqm_prices.append(n.sqm_price_2022)
